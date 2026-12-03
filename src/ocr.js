@@ -1,5 +1,6 @@
 import {canvasOf, prepareTable} from './ocr-photo.js';
 import {marks, roles, weekdays, digits} from './ocr-font.js';
+import {readNames} from './ocr-names.js';
 
 const dayLabels = ['일', '월', '화', '수', '목', '금', '토'];
 const sequence = (n, start = 0) => Array.from({length: n}, (_, i) => i + start);
@@ -51,16 +52,6 @@ function crop(source, rect, scale = 1) {
   return page;
 }
 
-function includesInOrder(full, partial) {
-  let position = 0;
-  for (const char of partial) {
-    const next = full.indexOf(char, position);
-    if (next < 0) return false;
-    position = next + 1;
-  }
-  return true;
-}
-
 async function readText(worker, canvas, mode, whitelist = '') {
   if (!worker) return '';
   await worker.setParameters({tessedit_pageseg_mode: String(mode), tessedit_char_whitelist: whitelist, user_defined_dpi: '200'});
@@ -70,7 +61,7 @@ async function readText(worker, canvas, mode, whitelist = '') {
 
 // PSM 6 sees a single column of isolated cells. Use line bounding boxes rather than
 // array offsets because the recognizer legitimately skips some rows.
-async function atlas(worker, source, rects, whitelist = '', binary = false) {
+async function atlas(worker, source, rects, whitelist = '', binary = false, preserveNameWords = false) {
   const results = rects.map(() => ({word: '', confidence: 0}));
   if (!worker || !rects.length) return results;
   const width = 220, height = 68, perPage = 32;
@@ -98,13 +89,14 @@ async function atlas(worker, source, rects, whitelist = '', binary = false) {
     }
     const {data} = await worker.recognize(page, {}, {blocks: true});
     for (const block of data.blocks ?? []) for (const para of block.paragraphs ?? []) for (const line of para.lines ?? []) {
-      for (const word of line.words ?? []) {
+      for (const word of [...(line.words ?? [])].sort((a, b) => a.bbox.x0 - b.bbox.x0)) {
         const {bbox: b, text, confidence} = word;
         const row = Math.floor((b.y0 + b.y1) / (2 * height));
         if (row < 0 || row >= count || b.y1 - b.y0 > height) continue;
         const result = results[start + row];
         result.confidence = result.word ? Math.min(confidence, result.confidence) : confidence;
-        result.word += text.replace(/\s/g, '');
+        if (preserveNameWords && result.word) result.word += ' ';
+        result.word += preserveNameWords ? text : text.replace(/\s/g, '');
       }
     }
   }
@@ -199,28 +191,13 @@ export async function recognizePhoto(file, {onProgress = () => {}} = {}) {
     if (Object.keys(observedWeekdays).length < grid.days) notes.push('일부 요일을 읽지 못했어요. 연월을 확인해 주세요.');
     onProgress(0.45);
     const nameRects = rows.map(r => grid.name(r));
-    const names = await atlas(worker, canvas, nameRects);
-    const binaryNames = await atlas(worker, canvas, nameRects, '', true);
+    const names = await atlas(worker, canvas, nameRects, '', false, true);
+    const binaryNames = await atlas(worker, canvas, nameRects, '', true, true);
+    const readings = await readNames(worker, canvas, nameRects, names, binaryNames);
+    const uncertainNameRows = rows.filter(r => readings[r].uncertain);
     const people = [], ambiguous = [], anchors = new Map(), missingRoles = [];
     for (const r of rows) {
-      const cleanup = s => s.replace(/[^\p{L}\p{N}·]/gu, '');
-      const original = cleanup(names[r].word), alternate = cleanup(binaryNames[r].word);
-      let name = original || alternate, disputed = !!(original && alternate && original !== alternate);
-      if (disputed) {
-        // A single-line pass at a different scale can recover syllables dropped in a column of names.
-        const b = nameRects[r], pad = Math.max(1, Math.round(b.height * 0.08));
-        const single = crop(canvas, {x: b.x+pad, y: b.y+pad, width:b.width-2*pad, height:b.height-2*pad},
-          Math.min(4.5, 95 / b.height));
-        const third = cleanup(await readText(worker, single, 7));
-        if (third === original || third === alternate) {
-          name = third; disputed = false;
-        } else if (binaryNames[r].confidence >= 75 && includesInOrder(alternate, original)) {
-          name = alternate;
-        }
-      }
-      if (!name || names[r].confidence < 80 || disputed) {
-        notes.push(`${r + 1}번째 행의 이름을 확인해 주세요.`);
-      }
+      const name = readings[r].name;
       const glyph = grid.glyph(grid.role(r));
       const role = glyph?.best(roles);
       if (role !== '직원' && role !== '사복' && !glyph?.best(digits)) missingRoles.push(r);
@@ -264,9 +241,11 @@ export async function recognizePhoto(file, {onProgress = () => {}} = {}) {
     const roster = {...period, people};
     const metadata = {printedLastDay: grid.days, observedWeekdays, counts};
     const cellRects = rows.map(r => days.map(d => sourceRect(grid.cell(r, d))));
-    const warnings = [...notes, ...validationWarnings(roster, metadata)];
+    const warnings = [...notes, ...uncertainNameRows.map(r => `${r + 1}번째 행의 이름을 확인해 주세요.`),
+      ...validationWarnings(roster, metadata)];
     onProgress(1);
-    return {roster, ...metadata, cellRects, imageWidth, imageHeight, notes, warnings};
+    return {roster, ...metadata, cellRects, nameRects: nameRects.map(sourceRect), uncertainNameRows,
+      imageWidth, imageHeight, notes, warnings};
   } finally {
     if (worker) await worker.terminate();
   }

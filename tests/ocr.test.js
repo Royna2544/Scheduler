@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {detectGrid} from '../src/ocr-grid.js';
 import {marks} from '../src/ocr-font.js';
 import {normalizedMark, validationWarnings} from '../src/ocr.js';
+import {cleanName, selectName} from '../src/ocr-names.js';
 
 test('finds date rails and reads circle/star glyphs from their own cells', () => {
   const width = 820, height = 185;
@@ -47,4 +48,19 @@ test('preserves special Korean duty labels and flags unsupported marks', () => {
   assert.equal(normalizedMark('보 상'),'보상');
   assert.equal(normalizedMark('특휴'),'특휴');
   assert.equal(normalizedMark('!'),'?' );
+});
+
+test('two high-confidence readings of the same surname cannot suppress a complete name', () => {
+  const prefix = {text:'봄', confidence:97, coverage:.30, kind:'natural'};
+  const readings = [prefix, {...prefix,kind:'binary-atlas', coverage:null},
+    {text:'봄하늘', confidence:75, coverage:.97, kind:'compact'}];
+  assert.equal(selectName(readings,3,3.7).name,'봄하늘');
+  assert.equal(selectName([prefix],3,3.7).uncertain,true);
+});
+
+test('keeps internal word breaks in foreign and mixed names and removes Hangul tracking', () => {
+  assert.equal(cleanName('. 봄 하 늘 '),'봄하늘');
+  assert.equal(cleanName('Kim   Bo Ra'),'Kim Bo Ra');
+  assert.equal(cleanName('민서   Lee'),'민서 Lee');
+  assert.equal(cleanName('ㅣ   가 나 다'),'가나다');
 });

@@ -200,12 +200,15 @@ export function openImport(dialog, state, onSaveRoster) {
   view.body.append(fileField, progress, status, preview, review);
   let url, task = 0, scan, roster, activeDay = 1, confirmed = false;
   const sourceRows = new WeakMap();
+  const checkedNames = new WeakMap();
+  let uncertainRows = new Set();
   const clearPhoto = () => { if (url) URL.revokeObjectURL(url); url = undefined; };
   view.cleanups.push(() => { task++; clearPhoto(); });
 
   function beginReview(result) {
     scan = result;
     roster = copyRoster(scan.roster);
+    uncertainRows = new Set(scan.uncertainNameRows ?? []);
     roster.people.forEach((person, index) => sourceRows.set(person, index));
     activeDay = 1;
     confirmed = false;
@@ -241,6 +244,34 @@ export function openImport(dialog, state, onSaveRoster) {
       }));
     } finally { if (token === task) progress.hidden = true; }
   });
+
+  function needsNameCheck(person) {
+    const name = person.name.trim().normalize('NFC');
+    return Array.from(name).length === 1 || uncertainRows.has(sourceRows.get(person));
+  }
+  function nameIsPending(person) {
+    return needsNameCheck(person) && checkedNames.get(person) !== person.name.trim();
+  }
+  function cropDetail(rect, title, description) {
+    if (!rect || !(rect.width > 0 && rect.height > 0 && scan.imageWidth > 0 && scan.imageHeight > 0)) return null;
+    const detail = el('details', undefined, 'cell-source');
+    const canvas = el('canvas');
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', description);
+    const draw = () => {
+      if (!photo.naturalWidth || !photo.naturalHeight) return;
+      const sx = photo.naturalWidth / scan.imageWidth, sy = photo.naturalHeight / scan.imageHeight;
+      const width = rect.width * sx, height = rect.height * sy;
+      canvas.height = 72; canvas.width = Math.max(1, Math.round(72 * width / height));
+      canvas.getContext('2d')?.drawImage(photo, rect.x * sx, rect.y * sy, width, height, 0, 0, canvas.width, canvas.height);
+    };
+    detail.append(el('summary', title), canvas);
+    detail.addEventListener('toggle', () => {
+      if (detail.open && photo.complete) draw();
+      else if (detail.open) photo.addEventListener('load', draw, { once: true, signal: view.signal });
+    });
+    return detail;
+  }
 
   function drawReview() {
     review.replaceChildren(); view.actions.replaceChildren(); view.error.textContent = '';
@@ -287,6 +318,8 @@ export function openImport(dialog, state, onSaveRoster) {
       const draft = getDraft();
       warnings = [...new Set([...(scan.notes || []), ...validationWarnings(draft, scan)])];
       diagnostics.replaceChildren();
+      const pending = roster.people.filter(nameIsPending).length;
+      if (pending) diagnostics.append(el('p', `원본과 비교할 이름 ${pending}명`, 'name-review-status'));
       if (old) {
         const before = new Map(old.people.map(p => [p.name, p]));
         let changes = 0;
@@ -319,15 +352,46 @@ export function openImport(dialog, state, onSaveRoster) {
     for (const person of roster.people) {
       const row = el('div', undefined, 'review-person');
       const name = input(person.name); name.placeholder = '이름 또는 직책';
+      const nameGroup = el('div', undefined, 'review-person-name');
+      nameGroup.append(field('이름', name));
+      const index = sourceRows.get(person);
+      const nameSource = cropDetail(scan.nameRects?.[index], '원본 성명 보기', '원본 성명 확대');
+      if (nameSource) {
+        nameSource.classList.add('name-source');
+        nameSource.open = nameIsPending(person);
+        nameGroup.append(nameSource);
+      }
+      const checkLabel = el('label', undefined, 'name-confirm');
+      const check = input('', 'checkbox');
+      check.setAttribute('aria-label', '이름 원본 확인');
+      checkLabel.append(check, el('span', '원본을 확인했고 이 이름으로 저장할게요.'));
+      nameGroup.append(checkLabel);
+      function updateNameControls() {
+        const required = needsNameCheck(person);
+        checkLabel.hidden = !required;
+        check.checked = required && !nameIsPending(person);
+        row.dataset.nameReview = required ? (check.checked ? 'confirmed' : 'pending') : 'ready';
+      }
+      updateNameControls();
+      check.addEventListener('change', () => {
+        if (check.checked) checkedNames.set(person, person.name.trim());
+        else checkedNames.delete(person);
+        updateNameControls(); touched();
+      });
       const role = el('select'); role.append(option('staff', '직원'), option('service', '사복')); role.value = person.role;
       const mark = input(markLabel(person.marks[activeDay - 1] || '?'));
       mark.setAttribute('list', markList.id);
       mark.addEventListener('input', () => {
         const value = mark.value.trim(); person.marks[activeDay - 1] = uiNames.get(value) ?? value; touched();
       });
-      name.addEventListener('input', () => { person.name = name.value; touched(); });
+      name.addEventListener('input', () => {
+        person.name = name.value; checkedNames.delete(person);
+        updateNameControls();
+        if (nameIsPending(person) && nameSource) nameSource.open = true;
+        touched();
+      });
       role.addEventListener('change', () => { person.role = role.value; touched(); });
-      row.append(field('이름', name), field('구분', role), field(`${activeDay}일 근무`, mark));
+      row.append(nameGroup, field('구분', role), field(`${activeDay}일 근무`, mark));
       const before = old?.people.find(p => p.name === person.name)?.marks[activeDay - 1];
       if (before && before !== person.marks[activeDay - 1]) row.append(el('small', `기존 ${markLabel(before)}`, 'muted'));
       const remove = button('행 삭제', () => {
@@ -335,27 +399,8 @@ export function openImport(dialog, state, onSaveRoster) {
         roster.people.splice(roster.people.indexOf(person), 1); confirmed = false; drawReview();
       });
       remove.classList.add('remove-person'); row.append(remove);
-      const rect = scan.cellRects?.[sourceRows.get(person)]?.[activeDay - 1];
-      if (rect && scan.imageWidth > 0 && scan.imageHeight > 0) {
-        const detail = el('details', undefined, 'cell-source');
-        const canvas = el('canvas');
-        canvas.setAttribute('role', 'img');
-        canvas.setAttribute('aria-label', `${activeDay}일 ${person.name} 원본 칸`);
-        const draw = () => {
-          if (!photo.naturalWidth || !photo.naturalHeight) return;
-          const sx = photo.naturalWidth / scan.imageWidth, sy = photo.naturalHeight / scan.imageHeight;
-          const width = rect.width * sx, height = rect.height * sy;
-          if (!(width > 0 && height > 0)) return;
-          canvas.height = 72; canvas.width = Math.max(1, Math.round(72 * width / height));
-          canvas.getContext('2d')?.drawImage(photo, rect.x * sx, rect.y * sy, width, height, 0, 0, canvas.width, canvas.height);
-        };
-        detail.append(el('summary', '원본 칸 보기'), canvas);
-        detail.addEventListener('toggle', () => {
-          if (detail.open && photo.complete) draw();
-          else if (detail.open) photo.addEventListener('load', draw, { once: true, signal: view.signal });
-        });
-        row.append(detail);
-      }
+      const cellSource = cropDetail(scan.cellRects?.[index]?.[activeDay - 1], '원본 칸 보기', `${activeDay}일 ${person.name} 원본 칸`);
+      if (cellSource) row.append(cellSource);
       rows.append(row);
     }
     review.append(button('근무자 추가', () => {
@@ -366,6 +411,14 @@ export function openImport(dialog, state, onSaveRoster) {
 
     const save = button('이 달 근무표 저장', () => {
       if (!view.form.reportValidity()) return;
+      const unresolved = rows.querySelector('[data-name-review="pending"]');
+      if (unresolved) {
+        view.error.textContent = '확인이 필요한 이름이 있어요. 사진과 비교해 수정하거나 그대로 확인해 주세요.';
+        const detail = unresolved.querySelector('.name-source');
+        if (detail) detail.open = true;
+        unresolved.querySelector('input[aria-label="이름"]')?.focus();
+        return;
+      }
       const value = getDraft(), issue = rosterError(value);
       if (issue) { view.error.textContent = issue; return; }
       if (!confirmed && (old || warnings.length)) {

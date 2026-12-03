@@ -37,9 +37,9 @@ function read(canvas) {
   return canvas.getContext('2d', {willReadFrequently: true}).getImageData(0, 0, canvas.width, canvas.height);
 }
 
-function gridAfterResampling(pixels) {
-  // Faint one-pixel rails can fall between output pixels after correcting the angle.
-  for (const threshold of [133, 161, 181, 201]) {
+function gridWithFaintRails(pixels) {
+  // Shrinking a screenshot or correcting its angle blends thin rails into the white cells.
+  for (const threshold of [133, 161, 181, 201, 216]) {
     const grid = detectGrid(pixels, threshold);
     if (grid) return grid;
   }
@@ -138,7 +138,7 @@ function rectify(image, [a,b,c,d]) {
     flat.data[target + 3] = 255;
   }
   ctx.putImageData(flat, 0, 0);
-  return {canvas, grid: gridAfterResampling(flat), toSource};
+  return {canvas, grid: gridWithFaintRails(flat), toSource};
 }
 
 function straighten(canvas, image) {
@@ -171,7 +171,7 @@ function straighten(canvas, image) {
   ctx.translate(dw / 2, dh / 2); ctx.rotate(-angle);
   ctx.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);
   return {
-    canvas: flat, grid: gridAfterResampling(read(flat)),
+    canvas: flat, grid: gridWithFaintRails(read(flat)),
     toSource(x, y) {
       x /= scale; y /= scale;
       return [canvas.width / 2 + (x - dw / 2) * cos - (y - dh / 2) * sin,
@@ -183,7 +183,7 @@ function straighten(canvas, image) {
 export async function prepareTable(file) {
   const source = await decode(file);
   const pixels = read(source);
-  let result = {canvas: source, grid: detectGrid(pixels), toSource: (x,y) => [x,y]};
+  let result = {canvas: source, grid: gridWithFaintRails(pixels), toSource: (x,y) => [x,y]};
   if (!result.grid) {
     const corners = pageCorners(pixels);
     result = corners && rectify(pixels, corners);

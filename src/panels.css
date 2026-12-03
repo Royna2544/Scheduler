@@ -9,7 +9,13 @@
 #panel :is(.photo-preview, .review-checks) { margin-block: .75rem; }
 #panel .photo-preview img { display: block; width: 100%; height: auto; }
 #panel .day-review-nav { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .5rem; align-items: end; }
-#panel .review-person { display: grid; grid-template-columns: minmax(5.3rem, 1.2fr) minmax(4.5rem, .7fr) minmax(5rem, 1fr) auto; gap: .4rem; align-items: end; padding-block: .65rem; border-top: 1px solid var(--outline-variant, #9caba488); }
+#panel .review-person { display: grid; grid-template-columns: minmax(4.5rem, .7fr) minmax(5rem, 1fr) auto; gap: .4rem; align-items: end; padding-block: .8rem; border-top: 1px solid var(--outline-variant, #9caba488); }
+#panel .review-person-name { display: grid; grid-column: 1/-1; gap: .3rem; align-items: start; }
+#panel .name-confirm { display: flex; align-items: center; gap: .45rem; padding-block: .3rem; }
+#panel .name-confirm[hidden] { display: none; }
+#panel .name-review-status { font-weight: 600; }
+#panel [data-name-review="pending"] .name-source { padding-inline: .6rem; border-inline-start: 2px solid var(--primary); }
+#panel .name-source canvas { display: block; margin-bottom: .5rem; }
 #panel .review-person small { grid-column: 1/-1; }
 #panel .cell-source { grid-column: 1/-1; }
 #panel .cell-source canvas { max-width: 100%; height: auto; }
