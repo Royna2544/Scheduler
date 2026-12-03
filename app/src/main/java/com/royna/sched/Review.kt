@@ -94,28 +94,37 @@ fun ReviewScreen(scan: ScanResult, uri: Uri, rosters: Map<YearMonth, Roster>, on
     var checkMonth by rememberSaveable { mutableStateOf(false) }
     var reviewedMonth by rememberSaveable { mutableStateOf(!scan.yearMissing && !scan.monthMissing) }
     var showSource by remember { mutableStateOf(false) }
-    var showIssues by remember { mutableStateOf(false) }
+    var validationExpanded by rememberSaveable { mutableStateOf(true) }
     var showChanges by remember { mutableStateOf(false) }
-    var confirm by remember { mutableStateOf(false) }
-    var discard by remember { mutableStateOf(false) }
+    var confirm by rememberSaveable { mutableStateOf(false) }
+    var askToSave by rememberSaveable { mutableStateOf(false) }
     var adjustConfirm by remember { mutableStateOf(false) }
     val dayStrip = rememberLazyListState()
     LaunchedEffect(currentDay) { dayStrip.animateScrollToItem((currentDay - 2).coerceAtLeast(0)) }
     val duplicateNames = rows.map { it.person.name.trim() }.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
     val missingNames = rows.any { it.person.name.isBlank() || it.person.name.matches(Regex("이름 확인 [0-9]+")) }
     val canSave = rows.isNotEmpty() && !missingNames && duplicateNames.isEmpty() && reviewedMonth
-    val dirty = month != scan.roster.month || rows.map { it.person } != scan.roster.people
-    val leave = {
-        if (dirty) discard = true else onBack()
+    val edited = month != scan.roster.month || rows.map { it.person } != scan.roster.people
+    fun requestSave() {
+        when {
+            !reviewedMonth -> checkMonth = true
+            rows.isEmpty() -> editPerson = 0
+            missingNames || duplicateNames.isNotEmpty() -> editPerson = rows.indexOfFirst {
+                val name = it.person.name.trim()
+                name.isEmpty() || name.matches(Regex("이름 확인 [0-9]+")) || name in duplicateNames
+            }
+            unknownCount > 0 || warnings.isNotEmpty() || previous != null -> confirm = true
+            else -> onSave(draft)
+        }
     }
+    // The imported roster is pending until applied, including immediately after a successful scan.
+    val leave = { askToSave = true }
     BackHandler(onBack = leave)
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = leave) { Text("뒤로") }
             Text("근무표 검토", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-            TextButton(enabled = canSave, onClick = {
-                if (unknownCount > 0 || warnings.isNotEmpty() || previous != null) confirm = true else onSave(draft)
-            }) { Text("적용") }
+            TextButton(enabled = canSave, onClick = ::requestSave) { Text("적용") }
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -135,10 +144,8 @@ fun ReviewScreen(scan: ScanResult, uri: Uri, rosters: Map<YearMonth, Roster>, on
                             duplicateNames.joinToString(), color = MaterialTheme.colorScheme.error)
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             TextButton(onClick = { showSource = true }) { Text("원본 보기") }
-                            if (onAdjust != null) TextButton(onClick = { if (dirty) adjustConfirm = true else onAdjust() }) { Text("사진 영역 조정") }
-                            TextButton(onClick = { showIssues = true }) { Text("검증 결과 ${warnings.size}건") }
+                            if (onAdjust != null) TextButton(onClick = { if (edited) adjustConfirm = true else onAdjust() }) { Text("사진 영역 조정") }
                         }
-                        if (scan.issues.isNotEmpty()) TextButton(onClick = { showIssues = true }) { Text("사진 판독 안내 ${scan.issues.size}건") }
                         if (unknownCount > 0) {
                             TextButton(onClick = {
                                 val cell = cellsWithIssues.firstOrNull { it.second >= currentDay } ?: cellsWithIssues.first()
@@ -148,6 +155,23 @@ fun ReviewScreen(scan: ScanResult, uri: Uri, rosters: Map<YearMonth, Roster>, on
                         }
                         if (previous != null) TextButton(onClick = { showChanges = true }) { Text("기존 근무표와 다른 항목 ${changes.size}건") }
                     }
+                }
+            }
+            item {
+                TextButton(onClick = { validationExpanded = !validationExpanded }, modifier = Modifier.fillMaxWidth()) {
+                    Text("검증 결과 ${warnings.size}건", modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleSmall)
+                    Text(if (validationExpanded) "접기" else "펼치기")
+                }
+            }
+            if (validationExpanded) {
+                if (warnings.isEmpty()) item {
+                    Text("현재 입력한 근무표에서 검증 오류를 찾지 못했어요.", style = MaterialTheme.typography.bodyMedium)
+                }
+                items(warnings) { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                if (scan.issues.isNotEmpty()) {
+                    item { Text("사진 판독 안내 ${scan.issues.size}건", style = MaterialTheme.typography.labelLarge) }
+                    items(scan.issues.distinct()) { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 }
             }
             item {
@@ -202,24 +226,16 @@ fun ReviewScreen(scan: ScanResult, uri: Uri, rosters: Map<YearMonth, Roster>, on
         }
     }
     if (showSource) SourceDialog(scan.source) { showSource = false }
-    if (showIssues) {
-        val messages = mutableListOf<String>()
-        if (warnings.isEmpty()) messages.add("현재 입력한 근무표에서 검증 오류를 찾지 못했어요.") else messages.addAll(warnings)
-        if (scan.issues.isNotEmpty()) {
-            messages.add("사진 판독 당시")
-            messages.addAll(scan.issues)
-        }
-        ReviewListDialog("검증 결과", messages.distinct()) { showIssues = false }
-    }
     if (showChanges) ReviewListDialog("근무표 변경 내용", changes.ifEmpty { listOf("같은 달에 저장한 근무표와 일치해요.") }) { showChanges = false }
     if (adjustConfirm) AlertDialog(onDismissRequest = { adjustConfirm = false }, title = { Text("사진을 다시 읽을까요?") },
         text = { Text("새 영역으로 다시 읽으면 방금 검토한 수정 내용이 새 판독 결과로 바뀌어요.") },
         confirmButton = { TextButton(onClick = { adjustConfirm = false; onAdjust?.invoke() }) { Text("영역 조정") } },
         dismissButton = { TextButton(onClick = { adjustConfirm = false }) { Text("계속 검토") } })
-    if (discard) AlertDialog(onDismissRequest = { discard = false }, title = { Text("검토를 끝낼까요?") },
-        text = { Text("수정한 값은 적용을 눌러야 저장돼요.") },
-        confirmButton = { TextButton(onClick = onBack) { Text("나가기") } },
-        dismissButton = { TextButton(onClick = { discard = false }) { Text("계속 검토") } })
+    if (askToSave) UnsavedChangesDialog(
+        onSave = { askToSave = false; requestSave() },
+        onDiscard = { askToSave = false; onBack() },
+        onContinue = { askToSave = false },
+    )
     if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("${month.monthValue}월 근무표를 적용할까요?") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -255,15 +271,15 @@ private fun MonthReviewDialog(month: YearMonth, onClose: () -> Unit, onConfirm: 
     val year = y.toIntOrNull()
     val mm = m.toIntOrNull()
     val ok = year != null && year in 1000..9999 && mm != null && mm in 1..12
-    AlertDialog(onDismissRequest = onClose, title = { Text("연월 확인") }, text = {
+    ReviewEditorDialog("연월 확인", y != month.year.toString() || m != month.monthValue.toString(),
+        ok, onClose, onSave = { if (ok) onConfirm(YearMonth.of(year, mm)) }, saveLabel = "확인") {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(y, { if (it.length <= 4 && it.all(Char::isDigit)) y = it }, label = { Text("연도") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1.3f))
             OutlinedTextField(m, { if (it.length <= 2 && it.all(Char::isDigit)) m = it }, label = { Text("월") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
         }
-    }, confirmButton = { TextButton(enabled = ok, onClick = { if (ok) onConfirm(YearMonth.of(year, mm)) }) { Text("확인") } },
-        dismissButton = { TextButton(onClick = onClose) { Text("취소") } })
+    }
 }
 
 @Composable
@@ -277,7 +293,8 @@ private fun CellReviewDialog(name: String, day: Int, original: String, source: B
                 Bitmap.createBitmap(source, rect.left, rect.top, rect.width(), rect.height()).asImageBitmap() else null
         }
     }
-    AlertDialog(onDismissRequest = onClose, title = { Text("${day}일 · $name") }, text = {
+    ReviewEditorDialog("${day}일 · $name", selected.trim() != original, selected.isNotBlank(),
+        onClose, onSave = { onSave(selected.trim()) }) {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (crop != null) {
                 Text("사진 속 원본", style = MaterialTheme.typography.labelMedium)
@@ -292,8 +309,7 @@ private fun CellReviewDialog(name: String, day: Int, original: String, source: B
             OutlinedTextField(selected, { selected = it }, label = { Text("근무 기호 또는 원문") }, singleLine = true,
                 modifier = Modifier.fillMaxWidth())
         }
-    }, confirmButton = { TextButton(enabled = selected.isNotBlank(), onClick = { onSave(selected.trim()) }) { Text("저장") } },
-        dismissButton = { TextButton(onClick = onClose) { Text("취소") } })
+    }
 }
 
 @Composable
@@ -301,7 +317,9 @@ private fun PersonReviewDialog(person: Person?, onClose: () -> Unit, onDelete: (
     var name by rememberSaveable { mutableStateOf(person?.name.orEmpty()) }
     var role by rememberSaveable { mutableStateOf(person?.role ?: Role.STAFF) }
     var deleting by remember { mutableStateOf(false) }
-    AlertDialog(onDismissRequest = onClose, title = { Text(if (person == null) "근무자 추가" else "근무자 수정") }, text = {
+    val changed = name.trim() != person?.name.orEmpty() || role != (person?.role ?: Role.STAFF)
+    ReviewEditorDialog(if (person == null) "근무자 추가" else "근무자 수정", changed, name.isNotBlank(),
+        onClose, onSave = { onSave(name.trim(), role) }) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(name, { name = it }, singleLine = true, label = { Text("이름") })
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -310,12 +328,33 @@ private fun PersonReviewDialog(person: Person?, onClose: () -> Unit, onDelete: (
             }
             if (person != null) TextButton(onClick = { deleting = true }) { Text("이 근무자 행 삭제", color = MaterialTheme.colorScheme.error) }
         }
-    }, confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { onSave(name.trim(), role) }) { Text("저장") } },
-        dismissButton = { TextButton(onClick = onClose) { Text("취소") } })
+    }
     if (deleting) AlertDialog(onDismissRequest = { deleting = false }, title = { Text("근무자 행 삭제") },
         text = { Text("${person?.name}의 이번 달 근무 칸이 모두 삭제돼요.") },
         confirmButton = { TextButton(onClick = onDelete) { Text("삭제") } },
         dismissButton = { TextButton(onClick = { deleting = false }) { Text("취소") } })
+}
+
+@Composable
+private fun ReviewEditorDialog(
+    title: String,
+    changed: Boolean,
+    canSave: Boolean,
+    onClose: () -> Unit,
+    onSave: () -> Unit,
+    saveLabel: String = "저장",
+    content: @Composable () -> Unit,
+) {
+    var askToSave by rememberSaveable { mutableStateOf(false) }
+    val close = { if (changed) askToSave = true else onClose() }
+    if (askToSave) {
+        UnsavedChangesDialog(onSave = onSave, onDiscard = onClose, onContinue = { askToSave = false },
+            saveEnabled = canSave)
+    } else {
+        AlertDialog(onDismissRequest = close, title = { Text(title) }, text = content,
+            confirmButton = { TextButton(enabled = canSave, onClick = onSave) { Text(saveLabel) } },
+            dismissButton = { TextButton(onClick = close) { Text("취소") } })
+    }
 }
 
 @Composable

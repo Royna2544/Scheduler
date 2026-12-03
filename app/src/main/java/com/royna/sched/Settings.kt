@@ -31,7 +31,6 @@ import java.time.format.DateTimeFormatter
 
 @Composable
 fun SettingsScreen(prefs: Prefs, rosters: Map<YearMonth, Roster>, onSave: (Prefs) -> Unit, onBack: () -> Unit) {
-    BackHandler(onBack = onBack)
     val context = LocalContext.current
     var name by rememberSaveable { mutableStateOf(prefs.myName) }
     var dayTime by rememberSaveable { mutableIntStateOf(prefs.dayStart.toSecondOfDay() / 60) }
@@ -47,6 +46,8 @@ fun SettingsScreen(prefs: Prefs, rosters: Map<YearMonth, Roster>, onSave: (Prefs
     var noticeDenied by rememberSaveable { mutableStateOf(false) }
     var permissionVersion by remember { mutableIntStateOf(0) }
     var message by remember { mutableStateOf("") }
+    var confirmExit by rememberSaveable { mutableStateOf(false) }
+    var triedSave by rememberSaveable { mutableStateOf(false) }
     val canReadCalendar = remember(permissionVersion) { Integrations.hasCalendarAccess(context) }
     val canNotify = remember(permissionVersion) { Integrations.canNotify(context) }
     val canSchedule = remember(permissionVersion) { Integrations.canScheduleExact(context) }
@@ -76,19 +77,39 @@ fun SettingsScreen(prefs: Prefs, rosters: Map<YearMonth, Roster>, onSave: (Prefs
     val validTimes = dayTime < nightTime
     val validTitle = calendar == null || template.isNotBlank()
     val needsName = (calendar != null || dayAlarm != null || nightAlarm != null) && name.isBlank()
+    val validationError = when {
+        !validTimes -> "주간 교대를 야간 교대보다 이르게 설정해 주세요."
+        !validTitle -> "캘린더 일정 제목을 입력해 주세요."
+        needsName -> "출근 알림과 캘린더에 사용할 내 이름을 입력해 주세요."
+        else -> null
+    }
+    val draft = prefs.copy(myName = name, dayStart = timeFromMinute(dayTime), nightStart = timeFromMinute(nightTime),
+        dayAlarmMinutes = dayAlarm, nightAlarmMinutes = nightAlarm, calendarId = calendar, titleTemplate = template,
+        titles = titles)
+    val initial = remember(prefs) {
+        prefs.copy(dayStart = prefs.dayStart.withSecond(0).withNano(0), nightStart = prefs.nightStart.withSecond(0).withNano(0))
+    }
+    fun requestClose() {
+        if (draft == initial) onBack() else confirmExit = true
+    }
+    fun save() {
+        confirmExit = false
+        triedSave = true
+        if (validationError == null) {
+            onSave(draft.copy(myName = name.trim(), titleTemplate = template.trim().ifEmpty { "[아성전자] {근무}근무" },
+                titles = titles.toMap()))
+        }
+    }
+    BackHandler { requestClose() }
 
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("뒤로") }
+            TextButton(onClick = { requestClose() }) { Text("뒤로") }
             Text("설정", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-            TextButton(
-                enabled = validTimes && validTitle && !needsName,
-                onClick = { onSave(prefs.copy(myName = name.trim(), dayStart = timeFromMinute(dayTime),
-                    nightStart = timeFromMinute(nightTime), dayAlarmMinutes = dayAlarm, nightAlarmMinutes = nightAlarm,
-                    calendarId = calendar, titleTemplate = template.trim().ifEmpty { "[아성전자] {근무}근무" },
-                    titles = titles.toMap())) }
-            ) { Text("저장") }
+            TextButton(enabled = validationError == null, onClick = { save() }) { Text("저장") }
         }
+        if (triedSave && validationError != null) Text(validationError, Modifier.padding(horizontal = 16.dp),
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             SettingsSection("내 근무") {
@@ -179,6 +200,8 @@ fun SettingsScreen(prefs: Prefs, rosters: Map<YearMonth, Roster>, onSave: (Prefs
             }
         }
     }, confirmButton = { TextButton(onClick = { pickCalendar = false }) { Text("닫기") } })
+    if (confirmExit) UnsavedChangesDialog(onSave = { save() },
+        onDiscard = { confirmExit = false; onBack() }, onContinue = { confirmExit = false })
 }
 
 // Suggest a title only when the full source cell is itself a job title.
@@ -216,11 +239,25 @@ private fun StaffTitleSettings(rosters: Map<YearMonth, Roster>, titles: Map<Stri
     editing?.let { rowName ->
         val registered = titles[rowName]
         var input by rememberSaveable(rowName) { mutableStateOf(registered.orEmpty()) }
-        AlertDialog(onDismissRequest = { editing = null }, title = { Text("표시 이름 편집") }, text = {
+        var confirmClose by rememberSaveable(rowName) { mutableStateOf(false) }
+        var triedApply by rememberSaveable(rowName) { mutableStateOf(false) }
+        fun applyAlias() {
+            confirmClose = false
+            triedApply = true
+            if (input.isNotBlank()) {
+                onChange(rowName, input.trim())
+                editing = null
+            }
+        }
+        AlertDialog(onDismissRequest = {
+            if (input == registered.orEmpty()) editing = null else confirmClose = true
+        }, title = { Text("표시 이름 편집") }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("근무표 원문 · $rowName", style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(value = input, onValueChange = { input = it }, label = { Text("표시할 이름 또는 직책") },
-                    modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    modifier = Modifier.fillMaxWidth(), singleLine = true, isError = triedApply && input.isBlank())
+                if (triedApply && input.isBlank()) Text("표시할 이름을 입력해 주세요.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 if (input.isNotBlank()) Text("미리보기 · " + staffDisplayName(rowName, input),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
                 if (rowName in sourceJobTitles && input != rowName) {
@@ -231,8 +268,10 @@ private fun StaffTitleSettings(rosters: Map<YearMonth, Roster>, titles: Map<Stri
                 }
             }
         }, confirmButton = {
-            TextButton(enabled = input.isNotBlank(), onClick = { onChange(rowName, input.trim()); editing = null }) { Text("적용") }
+            TextButton(enabled = input.isNotBlank(), onClick = { applyAlias() }) { Text("적용") }
         }, dismissButton = { TextButton(onClick = { editing = null }) { Text("취소") } })
+        if (confirmClose) UnsavedChangesDialog(onSave = { applyAlias() },
+            onDiscard = { editing = null }, onContinue = { confirmClose = false })
     }
 }
 
@@ -262,7 +301,7 @@ private fun TimeSetting(label: String, minute: Int, onChange: (Int) -> Unit) {
 
 @Composable
 private fun AlarmSetting(label: String, minutes: Int?, onChange: (Int?) -> Unit) {
-    var edit by remember { mutableStateOf(false) }
+    var edit by rememberSaveable { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
         if (minutes != null) TextButton(onClick = { edit = true }) {
@@ -278,21 +317,40 @@ private fun AlarmSetting(label: String, minutes: Int?, onChange: (Int?) -> Unit)
         Switch(checked = minutes != null, onCheckedChange = { if (it) edit = true else onChange(null) })
     }
     if (edit) {
-        var hours by remember { mutableStateOf(((minutes ?: 60) / 60).toString()) }
-        var mins by remember { mutableStateOf(((minutes ?: 60) % 60).toString()) }
+        var hours by rememberSaveable { mutableStateOf(((minutes ?: 60) / 60).toString()) }
+        var mins by rememberSaveable { mutableStateOf(((minutes ?: 60) % 60).toString()) }
+        var confirmClose by rememberSaveable { mutableStateOf(false) }
+        var triedApply by rememberSaveable { mutableStateOf(false) }
         val hourValue = hours.ifBlank { "0" }.toLongOrNull()
         val minuteValue = mins.ifBlank { "0" }.toIntOrNull()
         val total = if (hourValue != null && hourValue in 0..(Int.MAX_VALUE / 60).toLong() && minuteValue != null && minuteValue in 0..59)
             hourValue * 60L + minuteValue else null
-        AlertDialog(onDismissRequest = { edit = false }, title = { Text("$label 출근 알림") }, text = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(hours, { if (it.all(Char::isDigit)) hours = it }, label = { Text("시간") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(mins, { if (it.length <= 2 && it.all(Char::isDigit)) mins = it }, label = { Text("분 전") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+        val valid = total != null && total <= Int.MAX_VALUE
+        fun applyAlarm() {
+            confirmClose = false
+            triedApply = true
+            if (total != null && valid) {
+                onChange(total.toInt())
+                edit = false
+            }
+        }
+        AlertDialog(onDismissRequest = {
+            if (total == (minutes ?: 60).toLong()) edit = false else confirmClose = true
+        }, title = { Text("$label 출근 알림") }, text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(hours, { if (it.all(Char::isDigit)) hours = it }, label = { Text("시간") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(mins, { if (it.length <= 2 && it.all(Char::isDigit)) mins = it }, label = { Text("분 전") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                }
+                if (triedApply && !valid) Text("시간을 확인하고 분은 0~59 사이로 입력해 주세요.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
         }, confirmButton = {
-            TextButton(enabled = total != null && total <= Int.MAX_VALUE, onClick = { total?.let { onChange(it.toInt()) }; edit = false }) { Text("적용") }
+            TextButton(enabled = valid, onClick = { applyAlarm() }) { Text("적용") }
         }, dismissButton = { TextButton(onClick = { edit = false }) { Text("취소") } })
+        if (confirmClose) UnsavedChangesDialog(onSave = { applyAlarm() },
+            onDiscard = { edit = false }, onContinue = { confirmClose = false })
     }
 }

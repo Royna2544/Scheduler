@@ -110,11 +110,8 @@ class MainActivity : ComponentActivity() {
                 notice = null
             }
         }
-        BackHandler(enabled = screen != "home") {
-            if (screen == "settings") screen = "home"
-            else if (screen == "adjust" && scanned != null) screen = "review"
-            else leaveImport()
-        }
+        // Loaded editors and the photo adjustment screen own their back behavior.
+        BackHandler(enabled = needsScan || screen == "error") { leaveImport() }
         val screenArea = if (screen == "home") Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding()
         Box(screenArea) {
             when {
