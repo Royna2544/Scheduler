@@ -132,6 +132,8 @@ test('an actual table image is recognized locally and opens the cell review', as
   await dialog.getByLabel('근무표 사진').setInputFiles(
     fileURLToPath(new URL('../tests/fixtures/spaced-korean-names.png', import.meta.url))
   );
+  await page.getByRole('alertdialog', { name: '변경 내용을 저장할까요?' })
+    .getByRole('button', { name: '저장하지 않고 닫기' }).click();
   await expect(dialog.getByLabel('이름', { exact: true })).toHaveCount(3, { timeout: 90_000 });
   await expect(warning).toBeVisible();
   expect(requests.some(({ url }) => url.pathname.endsWith('/vendor/tesseract.esm.min.js'))).toBe(true);

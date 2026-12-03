@@ -2,6 +2,7 @@ import { defaultProfile, displayName, markLabel, rosterError } from './domain.js
 import { recognizePhoto, validationWarnings } from './ocr.js';
 
 const mounted = new WeakMap();
+let closingTraversal = null;
 const marks = ['○', '★', '비', '휴', '출장', '연차', '보상', '특휴', '독휴'];
 const uiNames = new Map([['주간', '○'], ['야간', '★'], ['비번', '비'], ['휴무', '휴'], ['미확인', '?']]);
 
@@ -43,29 +44,110 @@ function newPanel(dialog, title) {
   mounted.get(dialog)?.();
   const controller = new AbortController();
   const cleanups = [];
+  let prompt = null, nextAfterSave = null;
+  let waitingForPreviousClose = false;
+  let beforeUnloadActive = false;
+  const historyKey = 'schedulerOpenPanel';
+  const marker = `${Date.now()}-${Math.random()}`;
+  function pushMarker() {
+    try { history.pushState({ ...history.state, [historyKey]: marker }, ''); } catch { /* Embedded hosts may restrict history. */ }
+  }
+  function beforeUnload(event) {
+    if (dialog.open && view.isDirty()) { event.preventDefault(); event.returnValue = ''; }
+  }
+  function updateDirty() {
+    const dirty = dialog.open && view.isDirty();
+    if (dirty === beforeUnloadActive) return;
+    if (dirty) window.addEventListener('beforeunload', beforeUnload);
+    else window.removeEventListener('beforeunload', beforeUnload);
+    beforeUnloadActive = dirty;
+  }
+  function hidePrompt() {
+    if (!prompt) return;
+    prompt.close(); prompt.remove(); prompt = null;
+  }
   const dispose = () => {
+    hidePrompt();
+    window.removeEventListener('beforeunload', beforeUnload);
     controller.abort();
     cleanups.splice(0).forEach(fn => fn());
     if (mounted.get(dialog) === dispose) mounted.delete(dialog);
   };
+  function close() {
+    if (!dialog.open) return;
+    dialog.close();
+    dispose();
+    if (history.state?.[historyKey] === marker) {
+      closingTraversal = new Promise(resolve => {
+        const finished = () => { closingTraversal = null; resolve(); };
+        window.addEventListener('popstate', finished, { once: true });
+        try { history.back(); }
+        catch { window.removeEventListener('popstate', finished); finished(); }
+      });
+    }
+  }
+  function saveAndContinue() {
+    if (!view.save()) return;
+    const next = nextAfterSave ?? close;
+    nextAfterSave = null;
+    next();
+    updateDirty();
+  }
+  function leave(next = close) {
+    if (prompt) return;
+    nextAfterSave = null;
+    if (!view.isDirty()) { next(); return; }
+    prompt = el('dialog', undefined, 'unsaved-prompt');
+    prompt.id = 'unsaved-prompt';
+    prompt.setAttribute('role', 'alertdialog');
+    prompt.setAttribute('aria-labelledby', 'unsaved-title');
+    const caption = el('h2', '변경 내용을 저장할까요?');
+    caption.id = 'unsaved-title';
+    const bar = el('div', undefined, 'panel-actions');
+    const keep = button('계속 편집', hidePrompt);
+    bar.append(button('저장', () => { hidePrompt(); nextAfterSave = next; saveAndContinue(); }, 'button primary'),
+      button('저장하지 않고 닫기', () => { hidePrompt(); next(); updateDirty(); }), keep);
+    prompt.append(caption, bar);
+    prompt.addEventListener('cancel', e => { e.preventDefault(); hidePrompt(); });
+    document.body.append(prompt); prompt.showModal(); keep.focus();
+  }
   mounted.set(dialog, dispose);
   dialog.addEventListener('close', () => { if (!dialog.open) dispose(); }, { signal: controller.signal });
+  dialog.addEventListener('cancel', e => { e.preventDefault(); leave(); }, { signal: controller.signal });
+  window.addEventListener('popstate', () => {
+    if (!dialog.open || waitingForPreviousClose || history.state?.[historyKey] === marker) return;
+    if (!view.isDirty()) { close(); return; }
+    pushMarker();
+    if (prompt) hidePrompt(); else leave();
+  }, { signal: controller.signal });
   const heading = el('h2', title);
   heading.id = 'panel-title';
   const header = el('header', undefined, 'panel-header');
-  header.append(heading, button('닫기', () => dialog.close()));
+  header.append(heading, button('닫기', () => leave()));
   const body = el('div', undefined, 'panel-body');
   const error = el('p', undefined, 'error');
   error.setAttribute('role', 'alert');
   const actions = el('div', undefined, 'panel-actions');
   const form = el('form');
+  const view = { body, error, actions, cleanups, form, signal: controller.signal,
+    isDirty: () => false, save: () => false, saveAndContinue, leave, close, updateDirty };
   form.addEventListener('submit', e => e.preventDefault());
+  form.addEventListener('input', updateDirty);
+  form.addEventListener('change', updateDirty);
   form.append(header, body, error, actions);
   dialog.setAttribute('aria-labelledby', heading.id);
   dialog.replaceChildren(form);
   if (!dialog.open) dialog.showModal();
+  // A close followed by a quick reopen can overlap the old entry's asynchronous history.back().
+  if (closingTraversal) {
+    waitingForPreviousClose = true;
+    closingTraversal.then(() => {
+      waitingForPreviousClose = false;
+      if (!controller.signal.aborted && dialog.open) pushMarker();
+    });
+  } else pushMarker();
   dialog.scrollTop = 0;
-  return { body, error, actions, cleanups, form, signal: controller.signal };
+  return view;
 }
 
 function clockText(minutes) {
@@ -143,10 +225,16 @@ export function openSettings(dialog, state, onSaveProfile, onExport, onInstall) 
   view.body.append(clock, calendar);
   if (onInstall && !window.matchMedia('(display-mode: standalone)').matches && !navigator.standalone) {
     const install = section('앱 설치');
-    install.append(button('홈 화면에 설치', () => { dialog.close(); onInstall(); }));
+    install.append(button('홈 화면에 설치', () => view.leave(() => { view.close(); onInstall(); })));
     view.body.append(install);
   }
 
+  function snapshot() {
+    const sortedAliases = Object.keys(aliases).sort().map(key => [key, aliases[key]]);
+    return JSON.stringify([name.value.trim(), day.value, night.value, title.value.trim(), sortedAliases]);
+  }
+  let savedSnapshot = snapshot();
+  view.isDirty = () => snapshot() !== savedSnapshot;
   function persist(exporting) {
     view.error.textContent = '';
     if (!view.form.reportValidity()) return false;
@@ -157,12 +245,15 @@ export function openSettings(dialog, state, onSaveProfile, onExport, onInstall) 
       view.error.textContent = '캘린더로 내보낼 이름을 근무표 명단에서 선택해 주세요.'; return false;
     }
     try {
-      const ok = onSaveProfile({ ...draft, myName: name.value.trim(), aliases, dayStart, nightStart, titleTemplate: title.value.trim() });
-      if (!ok) view.error.textContent = '설정을 저장하지 못했어요.';
+      const ok = onSaveProfile({ ...draft, myName: name.value.trim(), aliases: { ...aliases }, dayStart, nightStart,
+        titleTemplate: title.value.trim() });
+      if (ok) { savedSnapshot = snapshot(); view.updateDirty(); }
+      else view.error.textContent = '설정을 저장하지 못했어요.';
       return ok;
     } catch (error) { view.error.textContent = error.message || '설정을 저장하지 못했어요.'; return false; }
   }
-  view.actions.append(button('저장', () => { if (persist(false)) dialog.close(); }, 'button primary'));
+  view.save = () => persist(false);
+  view.actions.append(button('저장', view.saveAndContinue, 'button primary'));
 }
 
 function daysIn(year, month) {
@@ -199,12 +290,14 @@ export function openImport(dialog, state, onSaveRoster) {
   const review = el('div', undefined, 'photo-review');
   view.body.append(fileField, progress, status, preview, review);
   let url, task = 0, scan, roster, activeDay = 1, confirmed = false;
+  let acceptedFiles = null;
   let validationDetails;
   const sourceRows = new WeakMap();
   const checkedNames = new WeakMap();
   let uncertainRows = new Set();
   const clearPhoto = () => { if (url) URL.revokeObjectURL(url); url = undefined; };
   view.cleanups.push(() => { task++; clearPhoto(); });
+  view.isDirty = () => Boolean(roster);
 
   function beginReview(result) {
     scan = result;
@@ -216,11 +309,25 @@ export function openImport(dialog, state, onSaveRoster) {
     activeDay = 1;
     confirmed = false;
     drawReview();
+    view.updateDirty();
   }
-  fileInput.addEventListener('change', async () => {
-    const file = fileInput.files?.[0];
+  fileInput.addEventListener('change', () => {
+    const selectedFiles = fileInput.files;
+    const file = selectedFiles?.[0];
     if (!file) return;
+    // Keep the original filename and review intact when a replacement is declined.
+    if (acceptedFiles) fileInput.files = acceptedFiles;
+    view.leave(() => {
+      acceptedFiles = selectedFiles;
+      fileInput.files = selectedFiles;
+      readPhoto(file);
+    });
+  });
+  async function readPhoto(file) {
     const token = ++task;
+    roster = null;
+    view.save = () => false;
+    view.updateDirty();
     clearPhoto();
     url = URL.createObjectURL(file);
     photo.src = url;
@@ -246,7 +353,7 @@ export function openImport(dialog, state, onSaveRoster) {
         beginReview({ roster: { year: now.getFullYear(), month: now.getMonth() + 1, people: [] } });
       }));
     } finally { if (token === task) progress.hidden = true; }
-  });
+  }
 
   function needsNameCheck(person) {
     const name = person.name.trim().normalize('NFC');
@@ -411,28 +518,30 @@ export function openImport(dialog, state, onSaveRoster) {
       review.querySelector('.review-person:last-child input')?.focus();
     }));
 
-    const save = button('이 달 근무표 저장', () => {
-      if (!view.form.reportValidity()) return;
+    view.save = () => {
+      if (!view.form.reportValidity()) return false;
       const unresolved = rows.querySelector('[data-name-review="pending"]');
       if (unresolved) {
         view.error.textContent = '확인이 필요한 이름이 있어요. 사진과 비교해 수정하거나 그대로 확인해 주세요.';
         const detail = unresolved.querySelector('.name-source');
         if (detail) detail.open = true;
         unresolved.querySelector('input[aria-label="이름"]')?.focus();
-        return;
+        return false;
       }
       const value = getDraft(), issue = rosterError(value);
-      if (issue) { view.error.textContent = issue; return; }
+      if (issue) { view.error.textContent = issue; return false; }
       if (!confirmed && (old || warnings.length)) {
         confirmed = true;
         view.error.textContent = [old && '기존 월 근무표를 교체해요.', warnings.length && `검증 결과 ${warnings.length}건이 있어요.`, '확인했으면 저장해 주세요.'].filter(Boolean).join(' ');
-        save.textContent = '확인하고 저장'; return;
+        save.textContent = '확인하고 저장'; return false;
       }
       try {
-        if (onSaveRoster(value)) dialog.close();
-        else view.error.textContent = '근무표를 저장하지 못했어요.';
+        if (onSaveRoster(value)) return true;
+        view.error.textContent = '근무표를 저장하지 못했어요.';
       } catch (error) { view.error.textContent = error.message || '근무표를 저장하지 못했어요.'; }
-    }, 'button primary');
+      return false;
+    };
+    const save = button(confirmed ? '확인하고 저장' : '이 달 근무표 저장', view.saveAndContinue, 'button primary');
     view.actions.append(save);
   }
 }

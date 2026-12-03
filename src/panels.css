@@ -23,6 +23,9 @@
 #panel .review-people { margin-bottom: .75rem; }
 #panel :is(.error, .muted):empty { display: none; }
 #panel .review-checks ul { padding-inline-start: 1.25rem; }
+.unsaved-prompt { box-sizing: border-box; width: min(28rem, calc(100% - 2rem)); margin: auto; padding: 1.25rem; border: 1px solid var(--line); border-radius: 18px; color: var(--ink); background: var(--paper); }
+.unsaved-prompt::backdrop { background: #10121e75; }
+.unsaved-prompt h2 { margin: 0; font-size: 1.15rem; }
 @media (max-width: 32rem) {
   #panel .review-person { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   #panel .day-review-nav .button { padding-inline: .625rem; }
