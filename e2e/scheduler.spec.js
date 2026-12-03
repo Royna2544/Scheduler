@@ -1,5 +1,6 @@
 import { test as base, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 
 const fixedNow = new Date('2026-12-03T01:00:00Z'); // 10:00 in Seoul
 const test = base.extend({
@@ -114,8 +115,25 @@ test('an actual table image is recognized locally and opens the cell review', as
   await expect(dialog.getByText('인식한 날짜와 근무 내용을 확인해 주세요.')).toBeVisible({ timeout: 90_000 });
   await expect(dialog.getByLabel('이름', { exact: true })).toHaveCount(2);
   await expect(dialog.getByLabel('1일 근무', { exact: true }).first()).toHaveValue('주간');
-  await dialog.getByText(/검증 결과 .*건/).click();
+  const summary = dialog.getByText(/^검증 결과 \d+건$/);
+  const warning = dialog.getByText('하단 근무인원 집계를 읽지 못했어요.', { exact: true });
+  await expect(warning).toBeVisible();
   await expect(dialog.getByText(/문자 인식 모델을 열지 못했어요/)).toHaveCount(0);
+  await summary.click();
+  await expect(warning).toBeHidden();
+  await dialog.getByLabel('검토할 날짜').selectOption('2');
+  await expect(warning).toBeHidden();
+  await dialog.getByLabel('2일 근무', { exact: true }).first().fill('연차');
+  await expect(warning).toBeHidden();
+  await summary.click();
+  await expect(warning).toBeVisible();
+  await summary.click();
+  await expect(warning).toBeHidden();
+  await dialog.getByLabel('근무표 사진').setInputFiles(
+    fileURLToPath(new URL('../tests/fixtures/spaced-korean-names.png', import.meta.url))
+  );
+  await expect(dialog.getByLabel('이름', { exact: true })).toHaveCount(3, { timeout: 90_000 });
+  await expect(warning).toBeVisible();
   expect(requests.some(({ url }) => url.pathname.endsWith('/vendor/tesseract.esm.min.js'))).toBe(true);
   for (const { url, method } of requests) {
     expect(url.origin).toBe(new URL(baseURL).origin);

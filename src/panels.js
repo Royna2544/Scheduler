@@ -199,6 +199,7 @@ export function openImport(dialog, state, onSaveRoster) {
   const review = el('div', undefined, 'photo-review');
   view.body.append(fileField, progress, status, preview, review);
   let url, task = 0, scan, roster, activeDay = 1, confirmed = false;
+  let validationDetails;
   const sourceRows = new WeakMap();
   const checkedNames = new WeakMap();
   let uncertainRows = new Set();
@@ -207,6 +208,8 @@ export function openImport(dialog, state, onSaveRoster) {
 
   function beginReview(result) {
     scan = result;
+    validationDetails = el('details');
+    validationDetails.open = true;
     roster = copyRoster(scan.roster);
     uncertainRows = new Set(scan.uncertainNameRows ?? []);
     roster.people.forEach((person, index) => sourceRows.set(person, index));
@@ -334,12 +337,11 @@ export function openImport(dialog, state, onSaveRoster) {
         }
         diagnostics.append(el('p', `기존 근무표와 다른 항목 ${changes + before.size}건`));
       }
-      const more = el('details');
-      more.append(el('summary', `검증 결과 ${warnings.length}건`));
+      validationDetails.replaceChildren(el('summary', `검증 결과 ${warnings.length}건`));
       if (warnings.length) {
-        const list = el('ul'); warnings.forEach(w => list.append(el('li', w))); more.append(list);
+        const list = el('ul'); warnings.forEach(w => list.append(el('li', w))); validationDetails.append(list);
       }
-      diagnostics.append(more);
+      diagnostics.append(validationDetails);
     }
     updateChecks(); review.append(diagnostics);
     const rows = el('div', undefined, 'review-people');
