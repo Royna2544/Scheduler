@@ -1,0 +1,23 @@
+#panel .panel-section { display: grid; gap: .75rem; margin-block: .25rem 1.25rem; }
+#panel .panel-section h3 { margin: .25rem 0 0; }
+#panel .clock-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+#panel .field { min-width: 0; }
+#panel .field > :is(input, select) { box-sizing: border-box; min-width: 0; width: 100%; }
+#panel summary { cursor: pointer; padding-block: .55rem; }
+#panel .alias-manager[open] .field { margin-top: .5rem; }
+#panel progress { width: 100%; }
+#panel :is(.photo-preview, .review-checks) { margin-block: .75rem; }
+#panel .photo-preview img { display: block; width: 100%; height: auto; }
+#panel .day-review-nav { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .5rem; align-items: end; }
+#panel .review-person { display: grid; grid-template-columns: minmax(5.3rem, 1.2fr) minmax(4.5rem, .7fr) minmax(5rem, 1fr) auto; gap: .4rem; align-items: end; padding-block: .65rem; border-top: 1px solid var(--outline-variant, #9caba488); }
+#panel .review-person small { grid-column: 1/-1; }
+#panel .cell-source { grid-column: 1/-1; }
+#panel .cell-source canvas { max-width: 100%; height: auto; }
+#panel .remove-person { font-size: .8rem; justify-self: end; }
+#panel .review-people { margin-bottom: .75rem; }
+#panel :is(.error, .muted):empty { display: none; }
+#panel .review-checks ul { padding-inline-start: 1.25rem; }
+@media (max-width: 32rem) {
+  #panel .review-person { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  #panel .day-review-nav .button { padding-inline: .625rem; }
+}

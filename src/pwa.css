@@ -1,0 +1,22 @@
+#install-prompt[hidden] { display: none !important; }
+#install-prompt { --pwa-bg: #f6f3ff; --pwa-fg: #241f32; --pwa-muted: #534c62; --pwa-brand: #60558e; --pwa-on-brand: white; }
+#install-prompt > .pwa-card {
+  position: fixed; z-index: 10; left: 50%; bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%); width: min(400px, calc(100vw - 28px));
+}
+.pwa-card {
+  box-sizing: border-box; font: inherit; color: var(--pwa-fg); background: var(--pwa-bg);
+  border: 1px solid color-mix(in srgb, var(--pwa-brand) 20%, transparent);
+  border-radius: 20px; padding: 18px 20px 12px; box-shadow: 0 6px 26px #15112522;
+}
+.pwa-card h2 { font-size: 1.08rem; margin: 0 0 6px; line-height: 1.45; }
+.pwa-card p { color: var(--pwa-muted); font-size: .91rem; line-height: 1.55; margin: 0; word-break: keep-all; overflow-wrap: anywhere; }
+.pwa-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+.pwa-actions button { appearance: none; font: inherit; font-weight: 600; border: 0; border-radius: 999px; color: var(--pwa-brand); background: transparent; padding: 0 17px; min-height: 42px; cursor: pointer; }
+.pwa-actions .pwa-primary { background: var(--pwa-brand); color: var(--pwa-on-brand); }
+.pwa-actions button:focus-visible { outline: 2px solid var(--pwa-brand); outline-offset: 3px; }
+.pwa-dialog { border: 0; padding: 0; width: min(400px, calc(100vw - 32px)); border-radius: 20px; background: transparent; }
+.pwa-dialog::backdrop { background-color: #19152466; }
+@media (prefers-color-scheme: dark) {
+  #install-prompt { --pwa-bg: #302c40; --pwa-fg: #f4efff; --pwa-muted: #d5cfe4; --pwa-brand: #ccbcff; --pwa-on-brand: #302456; }
+}
