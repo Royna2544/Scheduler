@@ -14,7 +14,18 @@ struct ImportView: View {
     @State private var error: String?
     @State private var preview = false
 
-    init(onSave: @escaping (Roster) -> Void) { self.onSave = onSave }
+    init(onSave: @escaping (Roster) -> Void) {
+        self.onSave = onSave
+        #if DEBUG && targetEnvironment(simulator)
+        let environment = ProcessInfo.processInfo.environment
+        if let session = environment["SCHEDULER_UI_TEST_SESSION"], UUID(uuidString: session) != nil,
+           let json = environment["SCHEDULER_UI_TEST_IMPORT_ROSTER"],
+           let roster = try? JSONDecoder().decode(Roster.self, from: Data(json.utf8)) {
+            _draft = State(initialValue: ImportDraft(year: roster.year, month: roster.month, people: roster.people,
+                                                     observedWeekdays: [:], printedLastDay: nil, notes: []))
+        }
+        #endif
+    }
 
     var body: some View {
         GuardedEditor(isDirty: draft != nil, canSave: draft.map { $0.reviewRoster.validationError == nil } ?? false,
@@ -128,7 +139,16 @@ struct ImportView: View {
 }
 
 extension ImportDraft {
-    var reviewRoster: Roster { Roster(year: year, month: month, people: people) }
+    var reviewRoster: Roster {
+        var revised = people
+        for row in revised.indices {
+            revised[row].marks = people[row].marks.map {
+                let mark = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                return mark.isEmpty ? "?" : mark
+            }
+        }
+        return Roster(year: year, month: month, people: revised)
+    }
 
     var reviewSaveMessage: String {
         if let issue = reviewRoster.validationError { return issue }
@@ -167,6 +187,7 @@ private struct DraftReview: View {
     @State private var editMonth = false
     @State private var editPerson: PersonCorrection?
     @State private var confirmSave = false
+    @State private var commonExpanded = true
 
     init(draft: Binding<ImportDraft>, image: CGImage?, onSave: @escaping () -> Void) {
         _draft = draft
@@ -174,14 +195,10 @@ private struct DraftReview: View {
         self.onSave = onSave
     }
 
-    private var messages: [String] { draft.warnings }
-    private func unknown(_ person: Person) -> Int {
-        person.marks.filter { $0.isEmpty || $0 == "?" }.count
-    }
-    private var unknownCount: Int { draft.people.reduce(0) { $0 + unknown($1) } }
     private var dayCount: Int { importDayCount(year: draft.year, month: draft.month) }
 
     var body: some View {
+        let validation = draft.validation
         Section("근무표 검토") {
             Button { editMonth = true } label: {
                 HStack {
@@ -191,34 +208,23 @@ private struct DraftReview: View {
                     Image(systemName: "pencil").font(.footnote)
                 }
             }
-            ForEach(messages, id: \.self) { message in
-                Label(message, systemImage: "exclamationmark.triangle").font(.subheadline)
-                    .textSelection(.enabled)
-            }
-            if unknownCount > 0 {
-                Label("미확인 \(unknownCount)칸 · 아래 근무자 이름을 누르고 ‘미확인 칸만 보기’에서 수정해 주세요.",
-                      systemImage: "questionmark.circle").font(.subheadline)
+        }
+        if dayCount > 0 {
+            ImportDayReview(draft: $draft, dayCount: dayCount, issues: validation.byDay) { index in
+                editPerson = PersonCorrection(index: index, person: draft.people[index])
             }
         }
-        Section("근무자 \(draft.people.count)명") {
-            ForEach(draft.people.indices, id: \.self) { index in
-                let person = draft.people[index]
-                Button {
-                    editPerson = PersonCorrection(index: index, person: person)
-                } label: {
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text(person.name.isEmpty ? "이름 미확인" : person.name)
-                            Text(person.role == .staff ? "직원" : "사복").font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        let missing = unknown(person)
-                        if missing > 0 { Text("미확인 \(missing)칸").font(.caption) }
-                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+        if !validation.common.isEmpty {
+            Section {
+                DisclosureGroup("근무표 전체 확인 \(validation.common.count)건", isExpanded: $commonExpanded) {
+                    ForEach(validation.common.indices, id: \.self) { index in
+                        Label(validation.common[index], systemImage: "exclamationmark.triangle").font(.subheadline)
+                            .textSelection(.enabled)
                     }
                 }
-                .foregroundStyle(.primary)
             }
+        }
+        Section {
             Button {
                 editPerson = PersonCorrection(index: nil, person: Person(name: "", role: .staff,
                     marks: Array(repeating: "?", count: dayCount)))

@@ -4,13 +4,47 @@ import CoreGraphics
 
 final class ImportTests: XCTestCase {
     func testHeaderWarningsLocateUnexpectedBlankAndNonNumericCells() {
-        XCTAssertNil(ImportRecognizer.dateHeaderWarning(["1", "2", "3", "4"]))
-        let message = ImportRecognizer.dateHeaderWarning(["1", "12", "", "A"]) ?? ""
-        XCTAssertTrue(message.contains("상단 날짜 번호 행"))
-        XCTAssertTrue(message.contains("2열(예상 2일): ‘12’"))
-        XCTAssertTrue(message.contains("3열(예상 3일): 글자 없음"))
-        XCTAssertTrue(message.contains("4열(예상 4일): ‘A’"))
-        XCTAssertFalse(message.contains("1열"))
+        XCTAssertTrue(ImportRecognizer.dateHeaderIssues(["1", "2", "3", "4"]).isEmpty)
+        let issues = ImportRecognizer.dateHeaderIssues(["1", "12", "", "A"])
+        XCTAssertEqual(Set(issues.keys), [2, 3, 4])
+        XCTAssertEqual(issues[2], ["상단 날짜 번호 행 · 2열(예상 2일): ‘12’"])
+        XCTAssertEqual(issues[3], ["상단 날짜 번호 행 · 3열(예상 3일): 글자 없음"])
+        XCTAssertEqual(issues[4], ["상단 날짜 번호 행 · 4열(예상 4일): ‘A’"])
+    }
+
+    func testDayIssuesStayWithTheirSourceCellAndUpdateAfterEdits() {
+        var marks = Array(repeating: "휴", count: 31)
+        marks[0] = "?"
+        marks[10] = "?"
+        var draft = ImportDraft(year: 2026, month: 12,
+            people: [Person(name: "직원 A", role: .staff, marks: marks)], observedWeekdays: [1: "금"],
+            printedLastDay: 31, notes: ["연도 원문 재확인"],
+            counts: [ImportCount(day: 11, role: .staff, mark: "★", value: 1)],
+            unreadMarks: ["직원 A": [1: "11", 11: "1"]], photoNotesByDay: [
+                11: ["날짜 11열에서 ‘1’ 판독", "상단 요일 행 판독 없음", "하단 집계 숫자 미확인"]
+            ])
+        let before = draft.validation
+        XCTAssertEqual(before.common, ["연도 원문 재확인"])
+        XCTAssertEqual(before.byDay[1]?.count, 2)
+        XCTAssertEqual(before.byDay[11]?.count, 5)
+        XCTAssertNil(before.byDay[2])
+        draft.people[0].marks[10] = "★"
+        XCTAssertEqual(draft.validation.byDay[11], draft.photoNotesByDay[11])
+        XCTAssertEqual(draft.validation.byDay[1], before.byDay[1])
+        draft.month = 5 // May 1, 2026 is Friday; the weekday finding resolves.
+        XCTAssertEqual(draft.validation.byDay[1]?.count, 1)
+    }
+
+    func testSwitchingToShorterMonthKeepsPrintedExtraColumnsInCommon() {
+        var draft = ImportDraft(year: 2024, month: 2, people: [], observedWeekdays: [:], printedLastDay: 29,
+            notes: [], photoNotesByDay: [29: ["사진 29열 숫자 판독 없음"]])
+        XCTAssertEqual(draft.validation.byDay[29], ["사진 29열 숫자 판독 없음"])
+        draft.year = 2025
+        XCTAssertTrue(draft.validation.common.contains("사진 29열 숫자 판독 없음"))
+        XCTAssertNil(draft.validation.byDay[29])
+        draft.year = 2024
+        XCTAssertTrue(draft.validation.common.isEmpty)
+        XCTAssertEqual(draft.validation.byDay[29]?.count, 1)
     }
 
     func testReviewLocatesMarksAndComparesBothWeekdayAndStaffCount() {

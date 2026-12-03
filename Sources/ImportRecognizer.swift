@@ -15,6 +15,15 @@ private func reading(_ text: String) -> String {
     return clean.isEmpty ? "글자 없음" : "‘" + String(clean.prefix(60)) + (clean.count > 60 ? "…’" : "’")
 }
 
+struct ImportReviewValidation {
+    var common: [String]
+    var byDay: [Int: [String]]
+
+    var all: [String] {
+        common + byDay.keys.sorted().flatMap { byDay[$0] ?? [] }
+    }
+}
+
 struct ImportDraft {
     var year: Int
     var month: Int
@@ -26,59 +35,63 @@ struct ImportDraft {
     var unreadMarks: [String: [Int: String]] = [:]
     var dateColumnCount: Int?
 
-    var warnings: [String] {
-        var result = notes
+    var photoNotesByDay: [Int: [String]] = [:]
+
+    var warnings: [String] { validation.all }
+
+    var validation: ImportReviewValidation {
+        var result = ImportReviewValidation(common: notes, byDay: [:])
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(secondsFromGMT: 0)!
         guard (1...9999).contains(year), (1...12).contains(month),
               let first = cal.date(from: DateComponents(year: year, month: month, day: 1)),
-              let n = cal.range(of: .day, in: .month, for: first)?.count else { return result + ["연월을 확인해 주세요."] }
-        if let columns = dateColumnCount, columns != n {
-            result.append("상단 날짜 행 · 사진 격자는 \(columns)칸, 선택한 \(String(year))년 \(month)월은 \(n)일까지예요.")
-        } else if let last = printedLastDay, last != n {
-            result.append("상단 날짜 행 마지막 열 · 판독 숫자는 \(last), 선택한 \(String(year))년 \(month)월은 \(n)일까지예요.")
+              let days = cal.range(of: .day, in: .month, for: first) else {
+            result.common.append("연월을 확인해 주세요.")
+            return result
+        }
+        if let columns = dateColumnCount, columns != days.count {
+            result.common.append("상단 날짜 행 · 사진 격자는 \(columns)칸, 선택한 \(String(year))년 \(month)월은 \(days.count)일까지예요.")
+        } else if let last = printedLastDay, last != days.count {
+            result.common.append("상단 날짜 행 마지막 열 · 판독 숫자는 \(last), 선택한 \(String(year))년 \(month)월은 \(days.count)일까지예요.")
+        }
+
+        // A corrected month may be shorter than the printed grid. Such columns
+        // have no selectable date; keep their original findings visible in Common.
+        for day in photoNotesByDay.keys.sorted() {
+            let messages = photoNotesByDay[day] ?? []
+            if days.contains(day) { result.byDay[day] = messages }
+            else { result.common.append(contentsOf: messages) }
         }
         let weekdays = ["일", "월", "화", "수", "목", "금", "토"]
         let start = cal.component(.weekday, from: first) - 1
-        let wrong = observedWeekdays.keys.sorted().filter { day in
-            !(1...n).contains(day) || weekdays[(start + day - 1) % 7] != observedWeekdays[day]
-        }
-        if !wrong.isEmpty {
-            let details = wrong.map { day -> String in
-                let actual = reading(observedWeekdays[day] ?? "")
-                guard (1...n).contains(day) else { return "\(day)일 \(actual) (선택한 달에 없는 날짜)" }
-                return "\(day)일 사진 \(actual), 달력 ‘\(weekdays[(start + day - 1) % 7])’"
+        for day in observedWeekdays.keys.sorted() {
+            let actual = observedWeekdays[day] ?? ""
+            guard days.contains(day) else {
+                result.common.append("상단 요일 행 · \(day)일 \(reading(actual)) (선택한 달에 없는 날짜)")
+                continue
             }
-            result.append("상단 요일 행 · " + details.joined(separator: " / "))
+            let expected = weekdays[(start + day - 1) % 7]
+            if actual != expected {
+                result.byDay[day, default: []].append("상단 요일 행 · \(day)일 사진 \(reading(actual)), 달력 ‘\(expected)’")
+            }
         }
         for (row, person) in people.enumerated() {
-            let missing = (1...n).filter { day in
-                day > person.marks.count || person.marks[day - 1].isEmpty || person.marks[day - 1] == "?"
-            }
-            if !missing.isEmpty {
-                let details = missing.map { day in
-                    if let raw = unreadMarks[person.name]?[day], !raw.isEmpty { return "\(day)일 \(reading(raw))" }
-                    return "\(day)일"
-                }
-                result.append("근무자 \(row + 1)행 \(person.name) · 미확인 근무: " + details.joined(separator: ", "))
+            for day in days where day > person.marks.count || person.marks[day - 1].isEmpty || person.marks[day - 1] == "?" {
+                let raw = unreadMarks[person.name]?[day] ?? ""
+                let value = raw.isEmpty ? "" : " " + reading(raw)
+                result.byDay[day, default: []].append("근무자 \(row + 1)행 \(person.name) · 미확인 근무: \(day)일\(value)")
             }
         }
-        let mismatched = counts.filter { c in
-            (1...n).contains(c.day) && people.filter {
-                $0.role == c.role && $0.marks.count >= c.day && $0.marks[c.day - 1] == c.mark
-            }.count != c.value
-        }
-        for day in Set(mismatched.map(\.day)).sorted() {
-            let lines = mismatched.filter { $0.day == day }.map {
-                let group = $0.role == .staff ? "직원" : "사복"
-                let duty = $0.mark == "○" ? "주간" : "야간"
-                let summary = $0
-                let actual = people.filter { person in
-                    person.role == summary.role && person.marks.count >= day && person.marks[day - 1] == summary.mark
-                }.count
-                return "\(group) \(duty) · 집계표 \(summary.value)명, 근무자 표 \(actual)명"
+        for expected in counts where days.contains(expected.day) {
+            let day = expected.day
+            let actual = people.filter { person in
+                person.role == expected.role && person.marks.count >= day && person.marks[day - 1] == expected.mark
+            }.count
+            if actual != expected.value {
+                let group = expected.role == .staff ? "직원" : "사복"
+                let duty = expected.mark == "○" ? "주간" : "야간"
+                result.byDay[day, default: []].append("하단 근무인원 \(day)일 열 · \(group) \(duty) · 집계표 \(expected.value)명, 근무자 표 \(actual)명")
             }
-            result.append("하단 근무인원 \(day)일 열 · " + lines.joined(separator: " / "))
         }
         return result
     }
@@ -115,7 +128,7 @@ enum ImportRecognizer {
 
         let days = Array(1...grid.days)
         let columns = try atlas(days.map { grid.header($0, 0) }, image) { "상단 날짜 행 \($0 + 1)열" }
-        if let issue = dateHeaderWarning(columns) { notes.append(issue) }
+        var photoNotes = dateHeaderIssues(columns)
         let weekdayRects = days.map { grid.header($0, 1) }
         let rawWeekdays = try atlas(weekdayRects, image) { "상단 요일 행 \($0 + 1)일 열" }
         var observed: [Int: String] = [:]
@@ -123,9 +136,8 @@ enum ImportRecognizer {
             let word = grid.raster.glyph(rect)?.best(in: ImportFont.weekdays) ?? rawWeekdays[i]
             if ["월", "화", "수", "목", "금", "토", "일"].contains(word) { observed[i + 1] = word }
         }
-        if observed.count < grid.days {
-            let missing = days.filter { observed[$0] == nil }.map { "\($0)일 \(reading(rawWeekdays[$0 - 1]))" }
-            notes.append("상단 요일 행 미확인 · " + missing.joined(separator: ", "))
+        for day in days where observed[day] == nil {
+            photoNotes[day, default: []].append("상단 요일 행 미확인 · \(day)일 \(reading(rawWeekdays[day - 1]))")
         }
 
         let rows = Array(0..<grid.rowCount)
@@ -172,20 +184,20 @@ enum ImportRecognizer {
                 unread[name, default: [:]][position.1 + 1] = fallback[i]
             }
         }
-        let counts = try summary(in: image, grid: grid, notes: &notes)
+        let counts = try summary(in: image, grid: grid, notes: &notes, photoNotes: &photoNotes)
         let now = Calendar(identifier: .gregorian).dateComponents([.year, .month], from: Date())
         return ImportDraft(year: year ?? now.year ?? 2000, month: month ?? now.month ?? 1, people: people,
                            observedWeekdays: observed, printedLastDay: columns.last.flatMap { Int($0) },
-                           notes: notes, counts: counts, unreadMarks: unread, dateColumnCount: grid.days)
+                           notes: notes, counts: counts, unreadMarks: unread, dateColumnCount: grid.days, photoNotesByDay: photoNotes)
     }
 
-    static func dateHeaderWarning(_ columns: [String]) -> String? {
-        let issues = columns.enumerated().compactMap { index, text -> String? in
+    static func dateHeaderIssues(_ columns: [String]) -> [Int: [String]] {
+        var issues: [Int: [String]] = [:]
+        for (index, text) in columns.enumerated() where Int(text) != index + 1 {
             let day = index + 1
-            guard Int(text) != day else { return nil }
-            return "\(day)열(예상 \(day)일): \(reading(text))"
+            issues[day] = ["상단 날짜 번호 행 · \(day)열(예상 \(day)일): \(reading(text))"]
         }
-        return issues.isEmpty ? nil : "상단 날짜 번호 행 · " + issues.joined(separator: ", ")
+        return issues
     }
 
     static func normalizedMark(_ raw: String) -> String {
@@ -203,7 +215,8 @@ enum ImportRecognizer {
         }
     }
 
-    private static func summary(in image: CGImage, grid: ImportGrid, notes: inout [String]) throws -> [ImportCount] {
+    private static func summary(in image: CGImage, grid: ImportGrid, notes: inout [String],
+                                photoNotes: inout [Int: [String]]) throws -> [ImportCount] {
         let gap = max(3, (grid.y.last! - grid.y[2]) / max(1, grid.rowCount) / 2)
         var bounds: [Int] = []
         for y in grid.footer where bounds.last.map({ y - $0 > gap }) ?? true { bounds.append(y) }
@@ -235,14 +248,13 @@ enum ImportRecognizer {
             } else { missing.append((row, day)); rects.append(area) }
         } }
         func summaryRow(_ row: Int) -> String { "\(row < 3 ? "주간" : "야간") \(row == 0 || row == 3 ? "직원" : "사복")" }
-        var unread: [Int: [String]] = [:]
         let raw = try atlas(rects, image) { i in "하단 근무인원 \(summaryRow(missing[i].0)) · \(missing[i].1)일 열" }
         for (i, word) in raw.enumerated() {
             if let value = Int(word), (0...99).contains(value) { entries.append(entry(missing[i].0, missing[i].1, value)) }
-            else { unread[missing[i].0, default: []].append("\(missing[i].1)일 \(reading(word))") }
-        }
-        for row in unread.keys.sorted() {
-            notes.append("하단 근무인원 \(summaryRow(row)) 행 · 숫자 미확인: " + (unread[row] ?? []).joined(separator: ", "))
+            else {
+                let (row, day) = missing[i]
+                photoNotes[day, default: []].append("하단 근무인원 \(summaryRow(row)) 행 · 숫자 미확인: \(day)일 \(reading(word))")
+            }
         }
         return entries
     }
