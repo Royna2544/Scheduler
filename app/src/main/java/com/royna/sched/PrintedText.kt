@@ -1,12 +1,12 @@
 package com.royna.sched
 
-import android.util.Base64
+import java.util.Base64
 
 /** Shape-only exemplars of printed font styles. Labels have no roster or date association. */
 internal object PrintedText {
     private data class Sample(val width:Int,val height:Int,val encoded:String) {
         fun decode():Glyph {
-            val bytes=Base64.decode(encoded,Base64.DEFAULT)
+            val bytes=Base64.getDecoder().decode(encoded)
             return Glyph(width,height,BooleanArray(width*height){ i ->
                 bytes[i/8].toInt() and (1 shl (7-i%8)) != 0
             })
@@ -42,6 +42,72 @@ internal object PrintedText {
     )
     private val fonts by lazy {
         samples.mapValues { (_,letters) -> letters.mapValues { (_,styles) -> styles.map { it.decode() } } }
+    }
+    // Spreadsheet digit rasterization changes with the subpixel position inside a two-digit cell.
+    // These are individual digit shapes. No column number is used when reading a header.
+    private val headerDigits by lazy {
+        val variants = mapOf(
+            "0" to listOf(Sample(5,11,"fmMYxjGOXg==")),
+            "2" to listOf(Sample(6,10,"cyjCGMYww+A=")),
+            "3" to listOf(Sample(5,11,"9GITnDGMfA=="), Sample(7,11,"fIsQIcOBo0aJ8A=="), Sample(6,11,"+yjCOODjjz+A")),
+            "4" to listOf(Sample(7,10,"GHDhRo0SfwgQ")),
+            "8" to listOf(Sample(6,11,"eiii+2jjjyeA")),
+            "9" to listOf(Sample(6,11,"cyiiii+Diy+A"))
+        )
+        ('0'..'9').associate { digit ->
+            val key = digit.toString()
+            key to (samples.getValue(Alphabet.DIGIT)[key].orEmpty().take(1) + variants[key].orEmpty()).map { it.decode() }
+        }
+    }
+
+    fun readDateNumber(glyph: Glyph?): Int? {
+        if (glyph == null || glyph.h < 5) return null
+        fun digit(part: Glyph): String? {
+            val scores = headerDigits.map { (label, shapes) ->
+                label to shapes.minOf { reference ->
+                    reference.edgeVariants.minOf { ref -> part.edgeVariants.minOf { ref.distance(it) } }
+                }
+            }.sortedBy { it.second }
+            val (label, distance) = scores.first()
+            return label.takeIf { distance < .045 && scores[1].second - distance > .014 }
+        }
+        if (glyph.ratio < .8) return digit(glyph)?.toInt()
+        if (glyph.ratio > 1.85) return null
+
+        fun part(from: Int, end: Int): Glyph? {
+            var left = end
+            var right = from - 1
+            var top = glyph.h
+            var bottom = -1
+            for (y in 0 until glyph.h) for (x in from until end) {
+                if (glyph.pixels[y * glyph.w + x]) {
+                    left = minOf(left, x); right = maxOf(right, x)
+                    top = minOf(top, y); bottom = maxOf(bottom, y)
+                }
+            }
+            val width = right - left + 1
+            val height = bottom - top + 1
+            if (width <= 0 || height < glyph.h * .72 || width >= height * .84) return null
+            return Glyph(width, height, BooleanArray(width * height) { i ->
+                glyph.pixels[(top + i / width) * glyph.w + left + i % width]
+            })
+        }
+        // Some adjacent digits overlap in their x projections. Split only where no horizontal
+        // stroke crosses the boundary; more than one possible reading means the cell is unknown.
+        val values = mutableSetOf<Int>()
+        var previousBlank = false
+        for (x in 1 until glyph.w) {
+            val blank = (0 until glyph.h).none { y -> glyph.pixels[y * glyph.w + x] }
+            if (!previousBlank && (0 until glyph.h).none { y ->
+                    glyph.pixels[y * glyph.w + x - 1] && glyph.pixels[y * glyph.w + x]
+                }) {
+                val left = part(0, x)?.let(::digit)
+                val right = part(x, glyph.w)?.let(::digit)
+                if (left != null && right != null) values.add((left + right).toInt())
+            }
+            previousBlank = blank
+        }
+        return values.singleOrNull()
     }
     fun read(glyph:Glyph?, alphabet:Alphabet):String? {
         if(glyph==null) return null

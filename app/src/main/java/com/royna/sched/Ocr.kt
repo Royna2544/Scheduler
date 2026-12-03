@@ -345,8 +345,9 @@ suspend fun recognizeRoster(context:Context, uri:Uri, corners:List<PointF> = emp
         if(month==null) report("근무편성표 제목의 월 · 머리글 판독 ${ocrReading(heading)}. 임시값 ${ym.monthValue}월을 ‘연월 확인’에서 확인해 주세요.",titleBox,PhotoRef(PhotoField.MONTH))
         val candidates=minOf(grid.dates,31)
         val dateGlyphs=(1..candidates).map{ink.glyph(grid.header(it,0))}
-        val dayNumbers=client.atlas(dateGlyphs) { "머리글 날짜 행 ${it+1}번째 날짜 열" }
-        val lastRead=(candidates downTo 28).firstOrNull{dayNumbers[it-1].toIntOrNull()==it}
+        val dayWords=client.atlas(dateGlyphs) { "머리글 날짜 행 ${it+1}번째 날짜 열" }
+        val dayNumbers=dateGlyphs.mapIndexed { i, glyph -> PrintedText.readDateNumber(glyph) ?: dayWords[i].trim().toIntOrNull() }
+        val lastRead=(candidates downTo 28).firstOrNull{dayNumbers[it-1]==it}
         // In this form the double-width summary header terminates the date rail run.
         // Losing OCR on the final digit must never silently drop the last column.
         val n=if(grid.dates in 28..31) grid.dates else maxOf(lastRead ?: 0,minOf(ym.lengthOfMonth(),grid.dates))
@@ -354,13 +355,11 @@ suspend fun recognizeRoster(context:Context, uri:Uri, corners:List<PointF> = emp
         for (day in 1..n) {
             noteRegions[PhotoRef(PhotoField.DATE,day)]=grid.header(day,0)
             noteRegions[PhotoRef(PhotoField.WEEKDAY,day)]=grid.header(day,1)
-            val word=dayNumbers[day-1]
             val glyph=dateGlyphs[day-1]
-            val read=word.trim().toIntOrNull()
+            val read=dayNumbers[day-1]
             if (read==day) continue
-            if (day<10 && read==null && PrintedText.read(glyph,PrintedText.Alphabet.DIGIT)==day.toString()) continue
             val position=if(day==n) "마지막 날짜 열(왼쪽에서 ${day}번째)" else "왼쪽에서 ${day}번째 날짜 열"
-            val value=if(glyph==null) "글자 모양 미검출" else ocrReading(word)
+            val value=if(glyph==null) "글자 모양 미검출" else ocrReading(read?.toString() ?: dayWords[day-1])
             report("머리글 첫 줄 · $position · 숫자 판독 $value. 이 위치의 예상 날짜는 ${day}일이에요.",grid.header(day,0),PhotoRef(PhotoField.DATE,day))
         }
         val weekdaysGlyph=(1..n).map{ink.glyph(grid.header(it,1))}
