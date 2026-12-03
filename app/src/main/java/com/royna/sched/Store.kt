@@ -1,6 +1,7 @@
 package com.royna.sched
 
 import android.content.Context
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
 import org.json.JSONArray
@@ -47,7 +48,15 @@ class Store(context: Context) {
         roster.people.forEach { p ->
             rows.put(JSONObject().put("name", p.name.trim()).put("role", p.role.name).put("marks", JSONArray(p.marks)))
         }
-        db.edit().putString("roster:${roster.month}", rows.toString()).apply()
+        synchronized(db) {
+            db.edit().putString("roster:${roster.month}", rows.toString()).apply()
+        }
+    }
+
+    fun saveDay(date: LocalDate, changes: Map<String, DayMarkChange>) = synchronized(db) {
+        val month = YearMonth.from(date)
+        val roster = loadRosters()[month] ?: error("이 달의 근무표가 없어요.")
+        saveRoster(roster.withDayChanges(date, changes))
     }
 
     fun loadRosters(): Map<YearMonth, Roster> = buildMap {

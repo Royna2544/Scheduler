@@ -30,6 +30,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -80,7 +82,8 @@ fun ReviewScreen(scan: ScanResult, uri: Uri, rosters: Map<YearMonth, Roster>, on
     } }
     val days = month.lengthOfMonth()
     val draft = Roster(month, rows.map { row -> row.person.copy(marks = List(days) { row.at(it + 1) }) })
-    val warnings = remember(draft, scan) { scan.validationIssues(draft) }
+    val sourceRows = rows.map { it.sourceRow }
+    val warnings = remember(draft, scan, sourceRows) { scan.validationIssues(draft, sourceRows) }
     val unknownCount = draft.people.sumOf { it.marks.count { mark -> mark == "?" } }
     val cellsWithIssues = remember(draft) {
         (1..days).flatMap { d -> rows.indices.filter { rows[it].at(d) == "?" }.map { it to d } }
@@ -94,25 +97,44 @@ fun ReviewScreen(scan: ScanResult, uri: Uri, rosters: Map<YearMonth, Roster>, on
     var checkMonth by rememberSaveable { mutableStateOf(false) }
     var reviewedMonth by rememberSaveable { mutableStateOf(!scan.yearMissing && !scan.monthMissing) }
     var showSource by remember { mutableStateOf(false) }
-    var validationExpanded by rememberSaveable { mutableStateOf(true) }
+    var selectedIssue by remember { mutableStateOf<ValidationFinding?>(null) }
+    var globalExpanded by rememberSaveable { mutableStateOf(true) }
+    val byDay = remember(warnings, scan, draft, sourceRows, reviewedMonth) {
+        (warnings + photoFindings(scan.issues, draft, scan.roster, sourceRows, reviewedMonth)).groupBy { it.day }
+    }
+    val dayFindings = byDay[currentDay].orEmpty()
     var showChanges by remember { mutableStateOf(false) }
     var confirm by rememberSaveable { mutableStateOf(false) }
     var askToSave by rememberSaveable { mutableStateOf(false) }
     var adjustConfirm by remember { mutableStateOf(false) }
     val dayStrip = rememberLazyListState()
     LaunchedEffect(currentDay) { dayStrip.animateScrollToItem((currentDay - 2).coerceAtLeast(0)) }
-    val duplicateNames = rows.map { it.person.name.trim() }.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
-    val missingNames = rows.any { it.person.name.isBlank() || it.person.name.matches(Regex("이름 확인 [0-9]+")) }
-    val canSave = rows.isNotEmpty() && !missingNames && duplicateNames.isEmpty() && reviewedMonth
+    val duplicateNames = rows.map { it.person.name.trim() }.filter { it.isNotEmpty() }.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+    val placeholder = remember { Regex("이름 확인 [0-9]+") }
+    val photoGlobals = byDay[null].orEmpty()
+    val nameProblems = rows.mapIndexedNotNull { index, row ->
+        val name = row.person.name.trim()
+        val problem = when {
+            name.isEmpty() || name.matches(placeholder) -> "이름 미확인"
+            name in duplicateNames -> "중복 이름 ‘$name’"
+            else -> return@mapIndexedNotNull null
+        }
+        photoGlobals.firstOrNull { it.editRow == index && it.source?.field == PhotoField.NAME && name !in duplicateNames }
+            ?: run {
+                val location = row.sourceRow?.let { "원본 명단 ${it + 1}행" } ?: "추가한 명단 ${index + 1}행"
+                val role = if (row.person.role == Role.STAFF) "직원" else "사복"
+                ValidationFinding("$location · $role 성명 칸 · $problem", editRow = index,
+                    source = row.sourceRow?.let { PhotoRef(PhotoField.NAME, sourceRow = it) })
+            }
+    }
+    val globalFindings = (nameProblems + photoGlobals).distinct()
+    val canSave = rows.isNotEmpty() && nameProblems.isEmpty() && reviewedMonth
     val edited = month != scan.roster.month || rows.map { it.person } != scan.roster.people
     fun requestSave() {
         when {
             !reviewedMonth -> checkMonth = true
             rows.isEmpty() -> editPerson = 0
-            missingNames || duplicateNames.isNotEmpty() -> editPerson = rows.indexOfFirst {
-                val name = it.person.name.trim()
-                name.isEmpty() || name.matches(Regex("이름 확인 [0-9]+")) || name in duplicateNames
-            }
+            nameProblems.isNotEmpty() -> editPerson = nameProblems.first().editRow
             unknownCount > 0 || warnings.isNotEmpty() || previous != null -> confirm = true
             else -> onSave(draft)
         }
@@ -138,12 +160,16 @@ fun ReviewScreen(scan: ScanResult, uri: Uri, rosters: Map<YearMonth, Roster>, on
                             }
                             TextButton(onClick = { checkMonth = true }) { Text("연월 확인") }
                         }
-                        if (!reviewedMonth) Text("사진에서 연월을 확인한 뒤 적용해 주세요.", color = MaterialTheme.colorScheme.error)
-                        if (missingNames) Text("읽지 못한 이름을 눌러 실제 이름을 입력해 주세요.", color = MaterialTheme.colorScheme.error)
-                        if (duplicateNames.isNotEmpty()) Text("이름이 겹쳐요. 이름을 눌러 소속 또는 구분자를 붙여 주세요. " +
-                            duplicateNames.joinToString(), color = MaterialTheme.colorScheme.error)
+                        if (!reviewedMonth) {
+                            val fields = listOfNotNull("연도".takeIf { scan.yearMissing }, "월".takeIf { scan.monthMissing })
+                            Text("표 상단의 ${fields.joinToString("·")} 판독을 확인해 주세요. ‘연월 확인’에서 원본과 대조하면 적용할 수 있어요.",
+                                color = MaterialTheme.colorScheme.error)
+                        }
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             TextButton(onClick = { showSource = true }) { Text("원본 보기") }
+                            if (nameProblems.isNotEmpty()) TextButton(onClick = { editPerson = nameProblems.first().editRow }) {
+                                Text("성명 확인 ${nameProblems.size}명")
+                            }
                             if (onAdjust != null) TextButton(onClick = { if (edited) adjustConfirm = true else onAdjust() }) { Text("사진 영역 조정") }
                         }
                         if (unknownCount > 0) {
@@ -158,38 +184,45 @@ fun ReviewScreen(scan: ScanResult, uri: Uri, rosters: Map<YearMonth, Roster>, on
                 }
             }
             item {
-                TextButton(onClick = { validationExpanded = !validationExpanded }, modifier = Modifier.fillMaxWidth()) {
-                    Text("검증 결과 ${warnings.size}건", modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.titleSmall)
-                    Text(if (validationExpanded) "접기" else "펼치기")
-                }
-            }
-            if (validationExpanded) {
-                if (warnings.isEmpty()) item {
-                    Text("현재 입력한 근무표에서 검증 오류를 찾지 못했어요.", style = MaterialTheme.typography.bodyMedium)
-                }
-                items(warnings) { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                if (scan.issues.isNotEmpty()) {
-                    item { Text("사진 판독 안내 ${scan.issues.size}건", style = MaterialTheme.typography.labelLarge) }
-                    items(scan.issues.distinct()) { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                }
-            }
-            item {
                 LazyRow(state = dayStrip, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items((1..days).toList()) { d ->
                         val weekday = month.atDay(d).dayOfWeek.getDisplayName(TextStyle.NARROW, Locale.KOREAN)
-                        FilterChip(selected = d == currentDay, onClick = { day = d }, label = { Text("${d}일 $weekday") })
+                        FilterChip(selected = d == currentDay, onClick = { day = d }, label = { Text("${d}일 $weekday") },
+                            trailingIcon = if (byDay[d].isNullOrEmpty()) null else { {
+                                Text("!", Modifier.clearAndSetSemantics { contentDescription = "확인할 항목 ${byDay[d].orEmpty().size}건" },
+                                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+                            } })
                     }
+                }
+            }
+            item {
+                Text("${currentDay}일 검증 결과 ${dayFindings.size}건", modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    style = MaterialTheme.typography.titleMedium)
+            }
+            if (dayFindings.isEmpty()) item {
+                Text("${currentDay}일에 확인할 항목이 없어요.", style = MaterialTheme.typography.bodyMedium)
+            }
+            items(dayFindings) { finding ->
+                val row = finding.editRow
+                if (row != null) {
+                    FindingButton(finding.text, "근무 칸 확인·수정") { editCell = row to currentDay }
+                } else {
+                    val action = if (finding.source?.field == PhotoField.COUNT) "원본·명단 확인" else "원본 확인"
+                    FindingButton(finding.text, action) { selectedIssue = finding }
                 }
             }
             itemsIndexed(rows) { index, row ->
                 val mark = row.at(currentDay)
-                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                val flagged = dayFindings.any { it.editRow == index }
+                Surface(shape = MaterialTheme.shapes.medium, color = if (flagged) MaterialTheme.colorScheme.errorContainer
+                    else MaterialTheme.colorScheme.surfaceContainerLow) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = { editPerson = index }, modifier = Modifier.weight(1f)) {
                             Column(Modifier.fillMaxWidth()) {
                                 Text(if (row.person.role == Role.STAFF) "직원" else "사복", style = MaterialTheme.typography.labelSmall)
                                 Text(row.person.name.ifBlank { "이름 입력" }, style = MaterialTheme.typography.titleMedium)
+                                if (flagged) Text("${currentDay}일 근무 확인 필요", style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onErrorContainer)
                             }
                         }
                         OutlinedButton(onClick = { editCell = index to currentDay }) {
@@ -199,6 +232,19 @@ fun ReviewScreen(scan: ScanResult, uri: Uri, rosters: Map<YearMonth, Roster>, on
                 }
             }
             item { TextButton(onClick = { editPerson = rows.size }) { Text("근무자 추가") } }
+            if (globalFindings.isNotEmpty()) {
+                item {
+                    TextButton(onClick = { globalExpanded = !globalExpanded }, modifier = Modifier.fillMaxWidth()) {
+                        Text("사진 전체 확인 ${globalFindings.size}건", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                        Text(if (globalExpanded) "접기" else "펼치기")
+                    }
+                }
+                if (globalExpanded) items(globalFindings) { finding ->
+                    FindingButton(finding.text, if (finding.editRow == null) "원본 확인" else "이름·소속 확인") {
+                        selectedIssue = finding
+                    }
+                }
+            }
         }
     }
     if (checkMonth) MonthReviewDialog(month, onClose = { checkMonth = false }) { selected ->
@@ -226,6 +272,31 @@ fun ReviewScreen(scan: ScanResult, uri: Uri, rosters: Map<YearMonth, Roster>, on
         }
     }
     if (showSource) SourceDialog(scan.source) { showSource = false }
+    selectedIssue?.let { issue ->
+        val ref = issue.source
+        val crop = rememberCrop(scan.source, ref?.let { scan.issueRegions[it] })
+        AlertDialog(onDismissRequest = { selectedIssue = null }, title = { Text("사진 판독 위치") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(issue.text)
+                    if (crop != null) Image(crop, "해당 원본 영역", Modifier.fillMaxWidth().height(110.dp), contentScale = ContentScale.Fit)
+                    if (ref?.field == PhotoField.COUNT && issue.day != null) {
+                        Text("${issue.day}일 ${if (ref.role == Role.STAFF) "직원" else "사복"} 근무 수정",
+                            style = MaterialTheme.typography.titleSmall)
+                        rows.forEachIndexed { index, row ->
+                            if (row.person.role == ref.role) TextButton(onClick = {
+                                selectedIssue = null; editCell = index to issue.day
+                            }) { Text("${row.person.name} · ${markLabel(row.at(issue.day))}") }
+                        }
+                    } else if (issue.editRow != null) {
+                        TextButton(onClick = { selectedIssue = null; editPerson = issue.editRow }) { Text("이름·소속 수정") }
+                    } else if (ref?.field in listOf(PhotoField.DATE, PhotoField.WEEKDAY, PhotoField.YEAR, PhotoField.MONTH)) {
+                        TextButton(onClick = { selectedIssue = null; checkMonth = true }) { Text("연월 확인") }
+                    }
+                }
+            }, confirmButton = { TextButton(onClick = { selectedIssue = null }) { Text("닫기") } },
+            dismissButton = { TextButton(onClick = { selectedIssue = null; showSource = true }) { Text("전체 사진") } })
+    }
     if (showChanges) ReviewListDialog("근무표 변경 내용", changes.ifEmpty { listOf("같은 달에 저장한 근무표와 일치해요.") }) { showChanges = false }
     if (adjustConfirm) AlertDialog(onDismissRequest = { adjustConfirm = false }, title = { Text("사진을 다시 읽을까요?") },
         text = { Text("새 영역으로 다시 읽으면 방금 검토한 수정 내용이 새 판독 결과로 바뀌어요.") },
@@ -241,7 +312,7 @@ fun ReviewScreen(scan: ScanResult, uri: Uri, rosters: Map<YearMonth, Roster>, on
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (previous != null) Text("저장된 근무표가 바뀌어요. 변경 ${changes.size}건")
                 if (unknownCount > 0) Text("미확인 ${unknownCount}칸은 '?'로 저장되며 출근 알림과 캘린더 일정에서 빠져요.")
-                if (warnings.isNotEmpty()) Text("날짜·인원 검증에서 확인할 항목이 ${warnings.size}건 남아 있어요.")
+                if (warnings.isNotEmpty()) Text("현재 입력에서 확인이 필요한 항목이 ${warnings.size}건 남아 있어요.")
             }
         }, confirmButton = { TextButton(onClick = { confirm = false; onSave(draft) }) { Text("적용") } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("계속 검토") } })
@@ -283,16 +354,29 @@ private fun MonthReviewDialog(month: YearMonth, onClose: () -> Unit, onConfirm: 
 }
 
 @Composable
-private fun CellReviewDialog(name: String, day: Int, original: String, source: Bitmap, bounds: Rect?,
-                             onClose: () -> Unit, onSave: (String) -> Unit) {
-    var selected by rememberSaveable(name, day) { mutableStateOf(original) }
-    val crop = remember(source, bounds) {
+private fun FindingButton(message: String, action: String, onClick: () -> Unit) {
+    TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth()) {
+            Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+            Text(action, style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
+@Composable
+private fun rememberCrop(source: Bitmap, bounds: Rect?) = remember(source, bounds) {
         bounds?.let {
             val rect = Rect(it)
             if (rect.intersect(0, 0, source.width, source.height) && !rect.isEmpty)
                 Bitmap.createBitmap(source, rect.left, rect.top, rect.width(), rect.height()).asImageBitmap() else null
         }
-    }
+}
+
+@Composable
+private fun CellReviewDialog(name: String, day: Int, original: String, source: Bitmap, bounds: Rect?,
+                             onClose: () -> Unit, onSave: (String) -> Unit) {
+    var selected by rememberSaveable(name, day) { mutableStateOf(original) }
+    val crop = rememberCrop(source, bounds)
     ReviewEditorDialog("${day}일 · $name", selected.trim() != original, selected.isNotBlank(),
         onClose, onSave = { onSave(selected.trim()) }) {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {

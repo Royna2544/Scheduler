@@ -5,6 +5,7 @@ package com.royna.sched
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -89,6 +90,7 @@ fun HomeScreen(
     onImport: () -> Unit,
     onSettings: () -> Unit,
     focusMonth: YearMonth? = null,
+    onSaveDay: (LocalDate, Map<String, DayMarkChange>) -> String?,
 ) {
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(Unit) {
@@ -104,6 +106,7 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
     val selected = slotAt(pager.currentPage)
     var calendar by rememberSaveable { mutableStateOf(false) }
+    var editingDay by rememberSaveable { mutableStateOf<String?>(null) }
     var shownMonth by rememberSaveable { mutableStateOf(YearMonth.from(selected.date).toString()) }
     var previousLive by remember { mutableStateOf(live.page()) }
     LaunchedEffect(live) {
@@ -123,7 +126,21 @@ fun HomeScreen(
         shownMonth = YearMonth.from(selected.date).toString()
         calendar = true
     }
-    androidx.activity.compose.BackHandler(enabled = calendar) { calendar = false }
+    androidx.activity.compose.BackHandler(enabled = calendar && editingDay == null) { calendar = false }
+
+    val dayToEdit = editingDay?.let(LocalDate::parse)
+    if (dayToEdit != null) {
+        val monthRoster = rosters[YearMonth.from(dayToEdit)]
+        if (monthRoster != null) {
+            DayRosterEditor(dayToEdit, monthRoster, prefs, onClose = { editingDay = null },
+                onSave = { changes -> onSaveDay(dayToEdit, changes) })
+            return
+        }
+        AlertDialog(onDismissRequest = { editingDay = null }, title = { Text("등록된 근무표가 없어요") },
+            text = { Text("${dayToEdit.monthValue}월 근무표를 가져오면 이 날의 근무를 편집할 수 있어요.") },
+            confirmButton = { TextButton(onClick = { editingDay = null; onImport() }) { Text("근무표 가져오기") } },
+            dismissButton = { TextButton(onClick = { editingDay = null }) { Text("닫기") } })
+    }
 
     Scaffold(
         topBar = {
@@ -163,7 +180,8 @@ fun HomeScreen(
             val month = YearMonth.parse(shownMonth)
             HomeCalendar(month, selected.date, now.toLocalDate(), rosters, prefs,
                 onMonth = { shownMonth = it.toString() }, onToday = { goTo(live) },
-                onDate = { goTo(Slot(it, selected.shift)) }, onImport = onImport, modifier = Modifier.padding(insets))
+                onDate = { goTo(Slot(it, selected.shift)) }, onEditDay = { editingDay = it.toString() },
+                onImport = onImport, modifier = Modifier.padding(insets))
         } else {
             Column(Modifier.padding(insets).fillMaxSize().verticalScroll(rememberScrollState())) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
@@ -346,7 +364,8 @@ private fun CalendarMonthPicker(month: YearMonth, registered: Set<YearMonth>, on
 @Composable
 private fun HomeCalendar(
     month: YearMonth, selected: LocalDate, today: LocalDate, rosters: Map<YearMonth, Roster>, prefs: Prefs,
-    onMonth: (YearMonth) -> Unit, onToday: () -> Unit, onDate: (LocalDate) -> Unit, onImport: () -> Unit, modifier: Modifier
+    onMonth: (YearMonth) -> Unit, onToday: () -> Unit, onDate: (LocalDate) -> Unit,
+    onEditDay: (LocalDate) -> Unit, onImport: () -> Unit, modifier: Modifier
 ) {
     val colors = MaterialTheme.colorScheme
     val roster = rosters[month]
@@ -382,14 +401,7 @@ private fun HomeCalendar(
                     } else {
                         val date = month.atDay(day)
                         val mark = person?.marks?.getOrNull(day - 1).orEmpty()
-                        val duty = when (mark) {
-                            Shift.DAY.mark -> "주간"
-                            Shift.NIGHT.mark -> "야간"
-                            "비" -> "비번"
-                            "휴" -> "휴무"
-                            "?" -> "미확인"
-                            else -> mark
-                        }
+                        val duty = dutyLabel(mark)
                         val shape = RoundedCornerShape(12.dp)
                         val selectedColor = if (date == selected) colors.secondaryContainer else Color.Transparent
                         val ink = when (mark) {
@@ -399,7 +411,8 @@ private fun HomeCalendar(
                         }
                         Column(Modifier.weight(1f).padding(1.dp).clip(shape).background(selectedColor)
                             .then(if (today == date) Modifier.border(1.dp, colors.primary, shape) else Modifier)
-                            .clickable { onDate(date) }.semantics {
+                            .combinedClickable(onLongClickLabel = "이 날짜의 근무 편집",
+                                onLongClick = { onEditDay(date) }, onClick = { onDate(date) }).semantics {
                                 contentDescription = "${month.monthValue}월 ${day}일 $duty".trimEnd()
                             }.heightIn(min = 60.dp).padding(vertical = 5.dp),
                             horizontalAlignment = Alignment.CenterHorizontally) {

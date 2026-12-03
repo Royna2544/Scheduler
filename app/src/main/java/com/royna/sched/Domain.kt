@@ -15,6 +15,42 @@ enum class Shift(val mark: String) { DAY("○"), NIGHT("★") }
 data class Person(val name: String, val role: Role, val marks: List<String>)
 data class Roster(val month: YearMonth, val people: List<Person>)
 
+data class DayMarkChange(val original: String, val revised: String)
+
+fun dutyLabel(mark: String) = when (mark) {
+    "○" -> "주간"
+    "★" -> "야간"
+    "비" -> "비번"
+    "휴" -> "휴무"
+    "?" -> "미확인"
+    else -> mark
+}
+
+fun dutyMark(label: String) = when (val value = label.trim()) {
+    "주간" -> "○"
+    "야간" -> "★"
+    "비번" -> "비"
+    "휴무" -> "휴"
+    "미확인" -> "?"
+    else -> value
+}
+
+fun Roster.withDayChanges(date: LocalDate, changes: Map<String, DayMarkChange>): Roster {
+    require(YearMonth.from(date) == month) { "편집할 날짜와 근무표의 월이 달라요." }
+    val index = date.dayOfMonth - 1
+    val names = people.map { it.name }.toSet()
+    require(names.containsAll(changes.keys)) { "근무자 명단이 바뀌었어요. 다시 열어 확인해 주세요." }
+    return copy(people = people.map { person ->
+        val change = changes[person.name] ?: return@map person
+        require(change.revised.isNotBlank()) { "근무를 입력해 주세요." }
+        val current = person.marks.getOrNull(index)
+        require(current == change.original || current == change.revised) {
+            "${person.name}의 근무가 바뀌었어요. 다시 열어 확인해 주세요."
+        }
+        person.copy(marks = person.marks.toMutableList().also { it[index] = change.revised })
+    })
+}
+
 fun staffDisplayName(original: String, saved: String?): String {
     val display = saved?.trim().orEmpty()
     return if (display.isEmpty() || display == original) original else "$display ($original)"

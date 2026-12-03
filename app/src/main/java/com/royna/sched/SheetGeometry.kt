@@ -14,6 +14,10 @@ import kotlin.math.roundToInt
 internal class SheetInk(val bitmap: Bitmap) {
     val width = bitmap.width
     val height = bitmap.height
+    var geometryStage = 0
+        private set
+    var geometryFailure = ""
+        private set
     private val light = ByteArray(width * height)
     init {
         val row = IntArray(width)
@@ -130,10 +134,20 @@ internal class SheetInk(val bitmap: Bitmap) {
             strengths[y]=hits
         }
         val max = strengths.maxOrNull() ?: return null
-        if (max*step < width*.30) return null
+        if (max*step < width*.30) {
+            geometryStage = 1
+            geometryFailure = "표의 긴 가로 경계선을 찾지 못했어요."
+            return null
+        }
         val candidates = centers(BooleanArray(height){ strengths[it] > max*.62 })
-        if (candidates.size < 5) return null
+        if (candidates.size < 5) {
+            geometryStage = 2
+            geometryFailure = "가로 경계선 후보 ${candidates.size}개를 찾았어요. 날짜·요일과 명단 행을 나누려면 5개 이상이 필요해요."
+            return null
+        }
         val minGap = (width/480).coerceAtLeast(4)
+        var maxRails = -1
+        var dateRun = false
         for (top in 0 until candidates.size-4) {
             val head = candidates[top]
             val bottom = candidates[top+3]
@@ -143,9 +157,11 @@ internal class SheetInk(val bitmap: Bitmap) {
                 for (y in head+1 until bottom) if (dark(x,y)) n++
                 n > (bottom-head-1)*.80
             })
+            maxRails = maxOf(maxRails, rails.size)
             if (rails.size<30) continue
             val run = longestDayRailRun(rails) ?: continue
             if (run.first < 1) continue
+            dateRun = true
             val xs = rails.subList(run.first, run.last+1)
             val divider = rails[run.first-1]
             val left = rails.getOrNull(run.first-2) ?: (divider-(xs[1]-xs[0])*1.35).roundToInt().coerceAtLeast(0)
@@ -163,6 +179,13 @@ internal class SheetInk(val bitmap: Bitmap) {
                 main += b
             }
             if (main.size>=4) return SheetGrid(xs.toList(),left,divider,main,candidates.filter{it>main.last()},width)
+        }
+        geometryStage = when { dateRun -> 5; maxRails >= 30 -> 4; else -> 3 }
+        geometryFailure = when {
+            dateRun -> "날짜 열의 경계는 찾았지만 날짜·요일 아래 첫 근무자 행까지 이어지는 선을 찾지 못했어요."
+            maxRails >= 30 -> "머리글 후보에서 세로선은 최대 ${maxRails}개였지만 일정한 간격으로 이어진 날짜 28칸을 찾지 못했어요."
+            maxRails >= 0 -> "머리글 후보에서 확인한 세로선은 최대 ${maxRails}개예요. 순번·성명 옆에 날짜 28칸 이상이 이어지는 부분을 구분하지 못했어요."
+            else -> "가로 경계선 후보 ${candidates.size}개에서 날짜·요일 두 줄에 맞는 머리글 영역을 찾지 못했어요."
         }
         return null
     }

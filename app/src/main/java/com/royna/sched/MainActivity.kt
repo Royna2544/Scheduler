@@ -100,7 +100,8 @@ class MainActivity : ComponentActivity() {
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (failure: Exception) {
-                error = failure.localizedMessage ?: "표의 날짜와 이름을 찾지 못했어요."
+                error = failure.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "사진 판독을 완료하지 못했어요 (${failure.javaClass.simpleName}). 실패한 행·열을 특정할 수 없어요."
                 screen = "error"
             }
         }
@@ -159,7 +160,21 @@ class MainActivity : ComponentActivity() {
                     TextButton(onClick = { leaveImport() }) { Text("돌아가기") }
                 }
                 else -> homeState.SaveableStateProvider("home") {
-                    HomeScreen(rosters, prefs, openPicture, { screen = "settings" }, focusMonth?.let(YearMonth::parse))
+                    HomeScreen(rosters, prefs, openPicture, { screen = "settings" }, focusMonth?.let(YearMonth::parse),
+                        onSaveDay = { date, changes ->
+                            runCatching { store.saveDay(date, changes) }.fold(
+                                onSuccess = {
+                                    rosters = store.loadRosters()
+                                    notice = "${date.monthValue}월 ${date.dayOfMonth}일 근무를 저장했어요"
+                                    refreshAfterSave()
+                                    null
+                                },
+                                onFailure = { failure ->
+                                    rosters = store.loadRosters()
+                                    failure.localizedMessage ?: "근무를 저장하지 못했어요."
+                                },
+                            )
+                        })
                 }
             }
             SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
