@@ -181,7 +181,12 @@ function straighten(canvas, image) {
 }
 
 export async function prepareTable(file) {
-  const source = await decode(file);
+  let source;
+  try {
+    source = await decode(file);
+  } catch (error) {
+    throw new Error('입력 사진 「' + file.name + '」 · 이미지 데이터를 열 수 없어 행·열을 확인할 수 없어요. 사진 파일을 다시 선택해 주세요.', {cause: error});
+  }
   const pixels = read(source);
   let result = {canvas: source, grid: gridWithFaintRails(pixels), toSource: (x,y) => [x,y]};
   if (!result.grid) {
@@ -189,7 +194,7 @@ export async function prepareTable(file) {
     result = corners && rectify(pixels, corners);
     if (!result?.grid) result = straighten(source, pixels);
   }
-  if (!result?.grid) throw new Error('날짜 격자를 찾지 못했어요. 제목과 근무표 전체가 정면으로 보이게 촬영한 사진을 선택해 주세요.');
+  if (!result?.grid) throw new Error('날짜 격자 · 사진 「' + file.name + '」에서 날짜 28~31열과 근무자 행의 경계를 찾지 못했어요. 제목과 근무표 전체가 정면으로 보이는 사진을 선택해 주세요.');
   function sourceRect({x,y,width,height}) {
     const pts = [[x,y],[x+width,y],[x,y+height],[x+width,y+height]].map(([cx,cy]) => result.toSource(cx,cy));
     const left = Math.max(0, Math.min(...pts.map(p => p[0]))), top = Math.max(0, Math.min(...pts.map(p => p[1])));

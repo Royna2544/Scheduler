@@ -24,6 +24,8 @@ test('review, settings, calendar, ICS and saved roster work offline', async ({ p
   await dialog.getByLabel('이름', { exact: true }).fill('예시소장');
   await dialog.getByLabel('검토할 날짜').selectOption('3');
   await dialog.getByLabel('3일 근무', { exact: true }).fill('주간');
+  await expect(dialog.getByRole('region', { name: '3일 검증 결과' }).getByRole('heading'))
+    .toHaveText('3일 검증 결과 · 0건');
   await dialog.getByLabel('검토할 날짜').selectOption('4');
   await dialog.getByLabel('4일 근무', { exact: true }).fill('야간');
   await dialog.getByLabel('검토할 날짜').selectOption('5');
@@ -94,9 +96,11 @@ test('an actual table image is recognized locally and opens the cell review', as
     }
     for (let d = 1; d <= 31; d++) {
       const x = name + cell * (d - 0.5);
-      ctx.fillText(String(d), x, top + height * .5);
+      if (d !== 17) ctx.fillText(String(d), x, top + height * .5);
       ctx.fillText('일월화수목금토'[new Date(2026, 11, d).getDay()], x, top + height * 1.5);
-      ctx.beginPath(); ctx.arc(x, top + height * 2.5, 8, 0, Math.PI * 2); ctx.lineWidth = 1.7; ctx.stroke();
+      if (d !== 2) {
+        ctx.beginPath(); ctx.arc(x, top + height * 2.5, 8, 0, Math.PI * 2); ctx.lineWidth = 1.7; ctx.stroke();
+      }
       ctx.beginPath();
       for (let k = 0; k < 10; k++) {
         const angle = k * Math.PI / 5 - Math.PI / 2, radius = k % 2 ? 4 : 10;
@@ -116,15 +120,40 @@ test('an actual table image is recognized locally and opens the cell review', as
   await expect(dialog.getByLabel('이름', { exact: true })).toHaveCount(2);
   await expect(dialog.getByLabel('1일 근무', { exact: true }).first()).toHaveValue('주간');
   const summary = dialog.getByText(/^검증 결과 \d+건$/);
-  const warning = dialog.getByText('하단 근무인원 집계를 읽지 못했어요.', { exact: true });
+  await expect(dialog.locator('.day-review-nav ~ .day-checks ~ .review-people ~ .review-checks')).toHaveCount(1);
+  const warning = dialog.getByText(/^하단 근무인원 집계 · 주간·야간 집계/);
   await expect(warning).toBeVisible();
+  await expect(dialog.getByText(/날짜 번호 · 근무표 1행 19열 \(12월 17일\).*판독값 없음.*예상 17일/)).toBeVisible();
+  const cellWarning = dialog.getByText(/근무 칸 · 근무표 3행 .*4열 \(12월 2일\) · 판독값 없음/);
+  await expect(cellWarning).toBeVisible();
   await expect(dialog.getByText(/문자 인식 모델을 열지 못했어요/)).toHaveCount(0);
   await summary.click();
   await expect(warning).toBeHidden();
-  await dialog.getByLabel('검토할 날짜').selectOption('2');
+  await dialog.getByRole('button', { name: '다음 날', exact: true }).click();
+  await expect(dialog.getByRole('button', { name: '다음 날', exact: true })).toBeFocused();
+  const day2 = dialog.getByRole('region', { name: '2일 검증 결과' });
+  const field = dialog.getByLabel('2일 근무', { exact: true }).first();
+  const day2Before = await day2.getByRole('listitem').count();
+  await expect(day2).not.toContainText('하단 근무인원 집계');
+  await expect(day2).not.toContainText('12월 17일');
+  await day2.getByRole('button', { name: /근무 칸 · 근무표 3행 .*4열 \(12월 2일\)/ }).click();
+  await expect(field).toBeFocused();
+  await expect(field).toHaveAttribute('aria-invalid', 'true');
   await expect(warning).toBeHidden();
-  await dialog.getByLabel('2일 근무', { exact: true }).first().fill('연차');
+  await field.fill('연차');
+  await expect(field).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(day2.getByRole('listitem')).toHaveCount(day2Before - 1);
   await expect(warning).toBeHidden();
+  await expect(cellWarning).toHaveCount(0);
+  await dialog.getByLabel('검토할 날짜').selectOption('17');
+  await expect(dialog.getByLabel('검토할 날짜')).toBeFocused();
+  const day17 = dialog.getByRole('region', { name: '17일 검증 결과' });
+  await expect(day17.getByText(/날짜 번호 · 근무표 1행 19열 .*예상 17일/)).toBeVisible();
+  await expect(day17).not.toContainText('12월 2일');
+  const previousDay = dialog.getByRole('button', { name: '이전 날' });
+  await previousDay.click();
+  await expect(previousDay).toBeFocused();
+  await expect(dialog.getByLabel('검토할 날짜')).toHaveValue('16');
   await summary.click();
   await expect(warning).toBeVisible();
   await summary.click();

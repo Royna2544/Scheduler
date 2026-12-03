@@ -4,6 +4,8 @@ import {detectGrid} from '../src/ocr-grid.js';
 import {marks} from '../src/ocr-font.js';
 import {normalizedMark, validationWarnings} from '../src/ocr.js';
 import {cleanName, selectName} from '../src/ocr-names.js';
+import {rosterError} from '../src/domain.js';
+import {validationIssues} from '../src/ocr-diagnostics.js';
 
 test('finds date rails and reads circle/star glyphs from their own cells', () => {
   const width = 820, height = 185;
@@ -48,6 +50,38 @@ test('preserves special Korean duty labels and flags unsupported marks', () => {
   assert.equal(normalizedMark('보 상'),'보상');
   assert.equal(normalizedMark('특휴'),'특휴');
   assert.equal(normalizedMark('!'),'?' );
+});
+
+test('reports each bad header, shift and staffing count with its original row, column and reading', () => {
+  const roster = {year: 2026, month: 12, people: [{name: '예시', role: 'staff', marks: Array(31).fill('○')}]};
+  roster.people[0].marks[6] = '?';
+  const metadata = {
+    numbers: ['1', '20', ''],
+    weekdayReadings: ['화', '화', 'X'],
+    markReadings: [{}, {}, {7: '!'}],
+    counts: [{day: 7, role: 'service', mark: '★', count: 2}],
+    summaryMisses: [{day: 12, role: 'staff', mark: '○', word: '88'}],
+  };
+  const sourceRow = 2; // Two preceding photo rows were deleted during review.
+  const warnings = validationWarnings(roster, metadata, [sourceRow]);
+  const issues = validationIssues(roster, {...metadata, printedLastDay: 30}, [sourceRow]);
+  assert.equal(issues.filter(issue => issue.day === 7).length, 2);
+  assert.equal(issues.find(issue => issue.personIndex === 0).day, 7);
+  assert.equal(issues.find(issue => issue.message.includes('사진에서 날짜 열')).day, undefined);
+  assert.ok(warnings.some(value => /1행 4열 \(12월 2일\).*「20」.*예상 2일/u.test(value)));
+  assert.ok(warnings.some(value => /1행 5열 \(12월 3일\).*판독값 없음/u.test(value)));
+  assert.ok(warnings.some(value => /2행 4열.*「화」.*수요일/u.test(value)));
+  assert.ok(warnings.some(value => /2행 5열.*「X」.*목요일/u.test(value)));
+  assert.ok(warnings.some(value => /5행 \(예시\) 9열 \(12월 7일\).*「!」/u.test(value)));
+  assert.ok(warnings.some(value => /집계표 5행 \(야간 사복\) 9열.*명단 0명 \/ 표 2명/u.test(value)));
+  assert.ok(warnings.some(value => /집계표 1행 \(주간 직원\) 14열.*「88」/u.test(value)));
+  const added = validationWarnings(roster, metadata, [undefined]);
+  assert.ok(added.some(value => /추가한 근무자 1행.*12월 7일.*판독값 없음/u.test(value)));
+  roster.people[0].marks[6] = '비';
+  assert.ok(!validationWarnings(roster, metadata, [sourceRow]).some(s => s.includes('근무 칸')));
+
+  roster.people.push({...roster.people[0]});
+  assert.match(rosterError(roster, [sourceRow, undefined]), /추가한 근무자 2행.*2열.*근무표 5행/u);
 });
 
 test('two high-confidence readings of the same surname cannot suppress a complete name', () => {

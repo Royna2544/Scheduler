@@ -1,3 +1,5 @@
+import { personLocation, reading } from './ocr-diagnostics.js';
+
 const storageKey = 'com.royna.sched.web.v1';
 const shiftMarks = { day: '○', night: '★' };
 const weekdays = ['일', '월', '화', '수', '목', '금', '토'];
@@ -133,20 +135,27 @@ export function nextShiftDetail(state, now = new Date()) {
   return '다음 근무: ' + when + ' ' + markLabel(shiftMarks[next.shift]) + ' · ' + days + '일 남음';
 }
 
-export function rosterError(roster) {
+export function rosterError(roster, sourceIndices = null) {
   if (!roster || !Number.isInteger(roster.year) || roster.year < 1 || roster.year > 9999 ||
-      !Number.isInteger(roster.month) || roster.month < 1 || roster.month > 12) return '연도와 월을 확인해 주세요.';
+      !Number.isInteger(roster.month) || roster.month < 1 || roster.month > 12) return '연월 입력란 · 연도 ' +
+        reading(roster?.year) + ', 월 ' + reading(roster?.month) + ' / 연도 1~9999, 월 1~12 범위로 입력해 주세요.';
   if (!Array.isArray(roster.people) || !roster.people.length) return '근무자가 한 명 이상 필요해요.';
   const dayCount = localDate(roster.year, roster.month + 1, 0).getDate();
-  const names = new Set();
-  for (const person of roster.people) {
-    if (!person || typeof person.name !== 'string' || !person.name.trim()) return '이름이 비어 있는 행이 있어요.';
+  const names = new Map();
+  for (const [index, person] of roster.people.entries()) {
+    const location = personLocation(sourceIndices ? sourceIndices[index] : index,
+      typeof person?.name === 'string' ? person.name : '', index);
+    if (!person || typeof person.name !== 'string' || !person.name.trim()) return location + ' 2열 (성명) · 이름을 입력해 주세요.';
     const name = person.name.trim();
-    if (names.has(name)) return '이름이 같은 행을 구분해 주세요.';
-    names.add(name);
-    if (!['staff', 'service'].includes(person.role)) return '직원 또는 사복을 선택해 주세요.';
-    if (!Array.isArray(person.marks) || person.marks.length !== dayCount ||
-        !Array.from(person.marks).every(mark => typeof mark === 'string')) return '월별 날짜 수와 근무 칸을 확인해 주세요.';
+    if (names.has(name)) return location + ' 2열 (성명) · 이름이 ' + names.get(name) + '의 이름과 같아요.';
+    names.set(name, location);
+    if (!['staff', 'service'].includes(person.role)) return location + ' 1열 (구분) · 입력 ' +
+      reading(person.role) + ' / 직원 또는 사복을 선택해 주세요.';
+    if (!Array.isArray(person.marks) || person.marks.length !== dayCount) return location +
+      ' 날짜별 근무 칸 · 입력 ' + (Array.isArray(person.marks) ? person.marks.length : 0) + '칸 / 예상 ' + dayCount + '칸';
+    const invalid = Array.from(person.marks).findIndex(mark => typeof mark !== 'string');
+    if (invalid >= 0) return location + ' ' + (invalid + 3) + '열 (' + roster.month + '월 ' + (invalid + 1) +
+      '일 근무 칸) · ' + reading(person.marks[invalid]) + ' / 근무 기호 또는 원문을 입력해 주세요.';
   }
   return null;
 }
@@ -260,4 +269,28 @@ export function buildICS(state, now = new Date()) {
   if (!count) throw new Error('등록된 근무표에 내보낼 주간·야간 근무가 없어요.');
   lines.push('END:VCALENDAR');
   return lines.map(folded).join('\r\n') + '\r\n';
+}
+
+export function applyDayChanges(state, date, changes) {
+  const key = monthKey(date), index = date.getDate() - 1;
+  const roster = state.rosters[key];
+  if (!roster) throw new Error('이 달의 근무표가 없어요.');
+  const rows = new Map(roster.people.map(person => [person.name, person]));
+  const patches = new Map();
+  for (const { name, role, before, after } of changes) {
+    const person = rows.get(name);
+    const current = person?.marks[index];
+    if (!person || person.role !== role || (current !== before && current !== after)) {
+      throw new Error(`${name}의 근무표가 변경됐어요. 날짜를 다시 열어 확인해 주세요.`);
+    }
+    if (!after.trim()) throw new Error(`${name}의 근무를 입력해 주세요.`);
+    patches.set(name, after.trim());
+  }
+  const people = roster.people.map(person => {
+    if (!patches.has(person.name)) return person;
+    const marks = [...person.marks];
+    marks[index] = patches.get(person.name);
+    return { ...person, marks };
+  });
+  return { ...state, rosters: { ...state.rosters, [key]: { ...roster, people } } };
 }

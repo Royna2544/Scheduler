@@ -1,5 +1,6 @@
-import { defaultProfile, displayName, markLabel, rosterError } from './domain.js';
-import { recognizePhoto, validationWarnings } from './ocr.js';
+import { defaultProfile, displayName, markLabel, monthKey, rosterError } from './domain.js';
+import { recognizePhoto } from './ocr.js';
+import { personLocation, reading, validationIssues } from './ocr-diagnostics.js';
 
 const mounted = new WeakMap();
 let closingTraversal = null;
@@ -362,6 +363,12 @@ export function openImport(dialog, state, onSaveRoster) {
   function nameIsPending(person) {
     return needsNameCheck(person) && checkedNames.get(person) !== person.name.trim();
   }
+  function nameProblem(person, index) {
+    const source = sourceRows.get(person);
+    const read = Number.isInteger(source) ? ' · 원본 판독 ' + reading(scan.nameReadings?.[source]) : '';
+    return personLocation(source, person.name, index) + ' 2열 (성명)' + read +
+      ' · 입력된 이름 ' + reading(person.name) + '을 원본과 비교해 주세요.';
+  }
   function cropDetail(rect, title, description) {
     if (!rect || !(rect.width > 0 && rect.height > 0 && scan.imageWidth > 0 && scan.imageHeight > 0)) return null;
     const detail = el('details', undefined, 'cell-source');
@@ -383,21 +390,22 @@ export function openImport(dialog, state, onSaveRoster) {
     return detail;
   }
 
-  function drawReview() {
+  function drawReview(focusControl) {
     review.replaceChildren(); view.actions.replaceChildren(); view.error.textContent = '';
     const period = section('근무표 검토');
     const year = input(String(roster.year), 'number'), month = el('select');
     year.min = '1'; year.max = '9999'; year.required = true;
     for (let m = 1; m <= 12; m++) month.append(option(String(m), `${m}월`));
     month.value = String(roster.month);
-    function changeMonth() {
+    function changeMonth(event) {
       const y = Number(year.value), m = Number(month.value);
       if (!Number.isInteger(y) || y < 1 || y > 9999 || !Number.isInteger(m) || m < 1 || m > 12) return;
       if (y === roster.year && m === roster.month) return;
       roster.year = y; roster.month = m;
       const count = daysIn(y, m);
       for (const person of roster.people) while (person.marks.length < count) person.marks.push('?');
-      activeDay = Math.min(activeDay, count); confirmed = false; drawReview();
+      activeDay = Math.min(activeDay, count); confirmed = false;
+      drawReview(event.currentTarget === year ? 'year' : 'month');
     }
     year.addEventListener('change', changeMonth); month.addEventListener('change', changeMonth);
     const dates = el('div', undefined, 'clock-fields');
@@ -408,25 +416,31 @@ export function openImport(dialog, state, onSaveRoster) {
       daySelect.append(option(String(d), `${d}일 (${weekday(roster.year, roster.month, d)})`));
     }
     daySelect.value = String(activeDay);
-    const step = by => { activeDay += by; drawReview(); };
+    const step = by => { activeDay += by; drawReview(by < 0 ? 'previous' : 'next'); };
     const prev = button('이전 날', () => step(-1)), next = button('다음 날', () => step(1));
     prev.disabled = activeDay <= 1; next.disabled = activeDay >= dayCount;
-    daySelect.addEventListener('change', () => { activeDay = Number(daySelect.value); drawReview(); });
+    daySelect.addEventListener('change', () => { activeDay = Number(daySelect.value); drawReview('day'); });
     const dayNav = el('div', undefined, 'day-review-nav');
     dayNav.append(prev, field('검토할 날짜', daySelect), next);
-    period.append(dayNav); review.append(period);
+    review.append(period);
 
     const oldKey = `${String(roster.year).padStart(4, '0')}-${String(roster.month).padStart(2, '0')}`;
     const old = state.rosters[oldKey];
     const diagnostics = el('div', undefined, 'review-checks');
     diagnostics.setAttribute('aria-live', 'polite');
+    const daily = el('section', undefined, 'day-checks');
+    daily.setAttribute('aria-label', activeDay + '일 검증 결과');
+    const markInputs = [];
     const getDraft = () => ({ year: roster.year, month: roster.month, people: roster.people.map(p => ({
       name: p.name.trim(), role: p.role, marks: Array.from({ length: dayCount }, (_, i) => p.marks[i]?.trim() || '?')
     })) });
     let warnings = [];
     function updateChecks() {
       const draft = getDraft();
-      warnings = [...new Set([...(scan.notes || []), ...validationWarnings(draft, scan)])];
+      const indices = roster.people.map(p => sourceRows.get(p));
+      const names = roster.people.flatMap((person, i) => nameIsPending(person) ? [nameProblem(person, i)] : []);
+      const issues = validationIssues(draft, scan, indices);
+      warnings = [...new Set([...(scan.notes || []), ...names, ...issues.map(issue => issue.message)])];
       diagnostics.replaceChildren();
       const pending = roster.people.filter(nameIsPending).length;
       if (pending) diagnostics.append(el('p', `원본과 비교할 이름 ${pending}명`, 'name-review-status'));
@@ -446,11 +460,35 @@ export function openImport(dialog, state, onSaveRoster) {
       }
       validationDetails.replaceChildren(el('summary', `검증 결과 ${warnings.length}건`));
       if (warnings.length) {
+        validationDetails.append(el('small', '근무표 좌표는 날짜 번호 줄을 1행, 순번·구분 칸을 1열로 세요. 하단 집계표는 주간 직원 줄이 1행이에요.', 'muted'));
         const list = el('ul'); warnings.forEach(w => list.append(el('li', w))); validationDetails.append(list);
       }
       diagnostics.append(validationDetails);
+      const dayIssues = issues.filter(issue => issue.day === activeDay);
+      daily.replaceChildren(el('h3', activeDay + '일 검증 결과 · ' + dayIssues.length + '건'));
+      markInputs.forEach(input => {
+        input.removeAttribute('aria-invalid');
+        input.removeAttribute('aria-describedby');
+      });
+      if (dayIssues.length) {
+        const list = el('ul');
+        for (const issue of dayIssues) {
+          const item = el('li');
+          const target = markInputs[issue.personIndex];
+          if (target) {
+            item.id = 'review-mark-issue-' + issue.personIndex;
+            target.setAttribute('aria-invalid', 'true');
+            target.setAttribute('aria-describedby', item.id);
+            item.append(button(issue.message, () => target.focus(), 'jump-to-mark'));
+          } else {
+            item.textContent = issue.message;
+          }
+          list.append(item);
+        }
+        daily.append(list);
+      }
     }
-    updateChecks(); review.append(diagnostics);
+    review.append(dayNav, daily);
     const rows = el('div', undefined, 'review-people');
     const markList = el('datalist'); markList.id = 'schedule-marks';
     marks.forEach(mark => markList.append(option(markLabel(mark), markLabel(mark))));
@@ -489,6 +527,7 @@ export function openImport(dialog, state, onSaveRoster) {
       });
       const role = el('select'); role.append(option('staff', '직원'), option('service', '사복')); role.value = person.role;
       const mark = input(markLabel(person.marks[activeDay - 1] || '?'));
+      markInputs.push(mark);
       mark.setAttribute('list', markList.id);
       mark.addEventListener('input', () => {
         const value = mark.value.trim(); person.marks[activeDay - 1] = uiNames.get(value) ?? value; touched();
@@ -512,23 +551,26 @@ export function openImport(dialog, state, onSaveRoster) {
       if (cellSource) row.append(cellSource);
       rows.append(row);
     }
+    updateChecks();
     review.append(button('근무자 추가', () => {
       roster.people.push({ name: '', role: 'staff', marks: Array(dayCount).fill('?') });
       confirmed = false; drawReview();
       review.querySelector('.review-person:last-child input')?.focus();
     }));
+    review.append(diagnostics);
 
     view.save = () => {
       if (!view.form.reportValidity()) return false;
       const unresolved = rows.querySelector('[data-name-review="pending"]');
       if (unresolved) {
-        view.error.textContent = '확인이 필요한 이름이 있어요. 사진과 비교해 수정하거나 그대로 확인해 주세요.';
+        const index = [...rows.children].indexOf(unresolved);
+        view.error.textContent = nameProblem(roster.people[index], index);
         const detail = unresolved.querySelector('.name-source');
         if (detail) detail.open = true;
         unresolved.querySelector('input[aria-label="이름"]')?.focus();
         return false;
       }
-      const value = getDraft(), issue = rosterError(value);
+      const value = getDraft(), issue = rosterError(value, roster.people.map(p => sourceRows.get(p)));
       if (issue) { view.error.textContent = issue; return false; }
       if (!confirmed && (old || warnings.length)) {
         confirmed = true;
@@ -543,5 +585,74 @@ export function openImport(dialog, state, onSaveRoster) {
     };
     const save = button(confirmed ? '확인하고 저장' : '이 달 근무표 저장', view.saveAndContinue, 'button primary');
     view.actions.append(save);
+    if (focusControl) {
+      const control = { year, month, day: daySelect, previous: prev, next }[focusControl];
+      (control.disabled ? daySelect : control).focus({ preventScroll: true });
+    }
   }
+}
+
+export function openDayEditor(dialog, state, date, onSave) {
+  const roster = state.rosters[monthKey(date)];
+  if (!roster) return;
+  const d = date.getDate(), index = d - 1;
+  const view = newPanel(dialog, `${roster.month}월 ${d}일 (${weekday(roster.year, roster.month, d)}) 근무 수정`);
+  const choices = [...marks, '?'];
+  const fields = [];
+  function changed() { return fields.filter(item => item.read() !== item.before); }
+  const status = el('span', '', 'muted');
+  status.setAttribute('role', 'status');
+  const save = button('저장', view.saveAndContinue, 'button primary');
+  const update = () => {
+    const count = changed().length;
+    status.textContent = count ? `변경 ${count}명` : '';
+    save.disabled = count === 0;
+    view.error.textContent = '';
+    view.updateDirty();
+  };
+  for (const [role, title] of [['staff', '직원'], ['service', '사복']]) {
+    const group = section(title);
+    group.classList.add('day-editor-group');
+    const people = roster.people.filter(person => person.role === role);
+    if (!people.length) group.append(el('p', '없음', 'muted'));
+    for (const person of people) {
+      const label = displayName(person, state.profile);
+      const before = person.marks[index];
+      const select = el('select');
+      for (const mark of choices) select.append(option(mark, mark === '보상' ? '보상휴가' : markLabel(mark)));
+      select.append(option('', '직접 입력…'));
+      const known = choices.includes(before);
+      select.value = known ? before : '';
+      const custom = input(known ? '' : before);
+      custom.placeholder = '근무명';
+      const customField = field(`${label} 근무명 직접 입력`, custom);
+      customField.hidden = known;
+      custom.required = !known;
+      const read = () => select.value || (uiNames.get(custom.value.trim()) ?? custom.value.trim());
+      fields.push({ name: person.name, role, before, read });
+      select.addEventListener('change', () => {
+        customField.hidden = Boolean(select.value);
+        custom.required = !select.value;
+        if (!select.value) custom.focus();
+        update();
+      });
+      custom.addEventListener('input', update);
+      const row = el('div', undefined, 'day-editor-row');
+      row.append(field(label, select), customField);
+      group.append(row);
+    }
+    view.body.append(group);
+  }
+  view.isDirty = () => Boolean(changed().length);
+  view.save = () => {
+    if (!view.form.reportValidity()) return false;
+    const updates = changed().map(({ name, role, before, read }) => ({ name, role, before, after: read() }));
+    if (updates.some(change => !change.after)) { view.error.textContent = '근무명을 입력해 주세요.'; return false; }
+    if (!updates.length) return true;
+    if (onSave(updates)) return true;
+    view.error.textContent = '근무 변경을 저장하지 못했어요.';
+    return false;
+  };
+  view.actions.append(status, save);
+  update();
 }

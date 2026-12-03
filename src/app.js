@@ -1,18 +1,18 @@
-import { loadState, saveState, buildICS } from './domain.js';
+import { loadState, saveState, buildICS, applyDayChanges } from './domain.js';
 import { mountHome } from './home.js';
-import { openImport, openSettings } from './panels.js';
+import { openImport, openSettings, openDayEditor } from './panels.js';
 import { setupInstall } from './pwa.js';
 
 const dialog = document.querySelector('#panel');
 const install = setupInstall();
 let state = loadState();
 
-function persist(change) {
+function persist(change, options) {
   try {
     const revised = change(loadState());
     saveState(revised);
     state = revised;
-    refresh();
+    refresh(options);
     return true;
   } catch (error) {
     window.alert(error.message || '이 브라우저에 저장할 수 없어요.');
@@ -44,6 +44,8 @@ const refresh = mountHome(document.querySelector('#app'), {
   onSettings: () => openSettings(dialog, state,
     profile => persist(latest => ({ ...latest, profile })), exportCalendar, install),
   onExport: exportCalendar,
+  onEditDay: date => openDayEditor(dialog, state, date,
+    changes => persist(latest => applyDayChanges(latest, date, changes), { keepDate: true })),
 });
 
 function reload() { state = loadState(); refresh(); }

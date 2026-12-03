@@ -122,6 +122,7 @@ button, input, select, textarea { touch-action: manipulation; }
 .w0.weekday,.w0 .day-number { color: var(--danger); }
 .day-cell { display: flex; flex-direction: column; justify-content: flex-start; align-items: center; gap: 2px; border-radius: 10px; border: 1px solid transparent; padding: 5px 1px; min-width: 0; min-height: 48px; }
 .day-number { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.day-cell { -webkit-touch-callout: none; user-select: none; touch-action: manipulation; }
 .day-cell small { font-size: 11px; font-weight: 610; line-height: 1.35; overflow-wrap: anywhere; color: var(--secondary); }
 .day-cell .duty-day { color: var(--day-ink); }
 .day-cell .duty-night { color: var(--night-ink); }

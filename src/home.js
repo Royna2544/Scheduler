@@ -74,7 +74,50 @@ function assigned(state, slot) {
   return roster ? roster.people.filter(person => markOn(person, slot.date) === shifts[slot.shift].mark) : null;
 }
 
-export function mountHome(root, { getState, onImport, onSettings, onExport }) {
+function bindDate(day, select, edit) {
+  if (!edit) { day.addEventListener('click', select); return; }
+  let pointer = null, timer, x, y, moved = false, opened = false;
+  function open() {
+    if (opened || moved || !day.isConnected) return;
+    opened = true;
+    edit();
+  }
+  day.title = '길게 누르거나 우클릭해서 근무 수정';
+  day.setAttribute('aria-keyshortcuts', 'Shift+F10');
+  day.addEventListener('pointerdown', e => {
+    if (!e.isPrimary) return;
+    if (e.button === 2) { opened = false; moved = false; return; }
+    if (e.button !== 0) return;
+    clearTimeout(timer);
+    pointer = e.pointerId; x = e.clientX; y = e.clientY; moved = false; opened = false;
+    if (day.isConnected) day.setPointerCapture(e.pointerId);
+    timer = setTimeout(open, 550);
+  });
+  day.addEventListener('pointermove', e => {
+    if (e.pointerId === pointer && Math.hypot(e.clientX - x, e.clientY - y) > 10) {
+      moved = true; clearTimeout(timer);
+    }
+  });
+  function end(e) {
+    if (e.pointerId !== pointer) return;
+    clearTimeout(timer); pointer = null;
+    if (e.type === 'pointercancel') moved = true;
+  }
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) day.addEventListener(type, end);
+  day.addEventListener('contextmenu', e => {
+    e.preventDefault(); clearTimeout(timer);
+    open();
+  });
+  day.addEventListener('keydown', e => {
+    if ((e.key === 'F10' && e.shiftKey) || e.key === 'ContextMenu') { e.preventDefault(); edit(); }
+  });
+  day.addEventListener('click', e => {
+    if (e.detail && (opened || moved)) { e.preventDefault(); return; }
+    select();
+  });
+}
+
+export function mountHome(root, { getState, onImport, onSettings, onExport, onEditDay }) {
   let tab = "work";
   let pinned = null;
   let month = monthStart(new Date());
@@ -143,12 +186,12 @@ export function mountHome(root, { getState, onImport, onSettings, onExport }) {
     }
   }
 
-  function refresh() {
+  function refresh({ keepDate = false } = {}) {
     const state = getState();
     const now = new Date();
     const live = activeSlot(now, state.profile);
     const rosters = JSON.stringify(state.rosters);
-    if (oldRosters !== null && oldRosters !== rosters) {
+    if (!keepDate && oldRosters !== null && oldRosters !== rosters) {
       const before = JSON.parse(oldRosters);
       const changed = Object.entries(state.rosters).filter(([key, roster]) =>
         JSON.stringify(before[key]) !== JSON.stringify(roster));
@@ -197,7 +240,14 @@ export function mountHome(root, { getState, onImport, onSettings, onExport }) {
     pickDate.append(icon("down"));
     title.append(pickDate);
     dateColumn.append(title);
-    heading.append(dateColumn, button("button subtle", "오늘", () => openTab("work", true)));
+    const dateActions = node('div', 'month-controls');
+    if (state.rosters[monthKey(slot.date)]) {
+      const edit = button('button subtle', '근무 수정', () => onEditDay(slot.date));
+      edit.dataset.focusId = 'edit-' + dayKey(slot.date);
+      dateActions.append(edit);
+    }
+    dateActions.append(button("button subtle", "오늘", () => openTab("work", true)));
+    heading.append(dateColumn, dateActions);
     section.append(heading);
 
     const layout = node("div", "dashboard-layout");
@@ -376,7 +426,8 @@ export function mountHome(root, { getState, onImport, onSettings, onExport }) {
       day.dataset.focusId = "date-" + key;
       day.append(node("span", "day-number", String(date.getDate())));
       if (duty) day.append(node("small", mark === "○" ? "duty-day" : mark === "★" ? "duty-night" : "", duty));
-      day.addEventListener("click", () => chooseDate(date));
+      const edit = state.rosters[monthKey(start)] ? () => onEditDay(date) : null;
+      bindDate(day, () => chooseDate(date), edit);
       grid.append(day);
       cursor.setDate(cursor.getDate() + 1);
     }
