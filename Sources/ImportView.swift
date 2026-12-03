@@ -5,8 +5,9 @@ import UIKit
 
 struct ImportView: View {
     let onSave: (Roster) -> Void
-    @Environment(\.dismiss) private var dismiss
     @State private var selection: PhotosPickerItem?
+    @State private var activePhoto: PhotoRequest?
+    @State private var replacementPhoto: PhotoRequest?
     @State private var image: CGImage?
     @State private var draft: ImportDraft?
     @State private var busy = false
@@ -16,6 +17,23 @@ struct ImportView: View {
     init(onSave: @escaping (Roster) -> Void) { self.onSave = onSave }
 
     var body: some View {
+        GuardedEditor(isDirty: draft != nil, canSave: draft.map { $0.reviewRoster.validationError == nil } ?? false,
+                      message: draft?.reviewSaveMessage ?? "", onSave: saveDraft) { close in
+            editor(close: close)
+        }
+    }
+
+    private func saveDraft() {
+        guard let roster = draft?.reviewRoster, roster.validationError == nil else { return }
+        onSave(roster)
+    }
+
+    private struct PhotoRequest: Identifiable {
+        let id = UUID()
+        let item: PhotosPickerItem
+    }
+
+    private func editor(close: @escaping () -> Void) -> some View {
         NavigationStack {
             List {
                 Section {
@@ -47,14 +65,25 @@ struct ImportView: View {
                     }
                 }
                 if let editing = Binding($draft), !busy {
-                    DraftReview(draft: editing, image: image, onSave: onSave)
+                    DraftReview(draft: editing, image: image, onSave: saveDraft)
                 }
             }
             .navigationTitle("근무표 가져오기")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("닫기") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("닫기", action: close) }
             }
-            .task(id: selection) { if let selection { await recognize(selection) } }
+            .onChange(of: selection) { _, item in
+                guard let item else { return }
+                let request = PhotoRequest(item: item)
+                if draft == nil { activePhoto = request } else { replacementPhoto = request }
+                selection = nil
+            }
+            .task(id: activePhoto?.id) { if let activePhoto { await recognize(activePhoto.item) } }
+            .alert("다른 사진을 불러올까요?", isPresented: Binding(get: { replacementPhoto != nil },
+                set: { if !$0 { replacementPhoto = nil } }), presenting: replacementPhoto) { request in
+                Button("계속 편집", role: .cancel) {}
+                Button("현재 초안 버리고 불러오기", role: .destructive) { activePhoto = request }
+            } message: { _ in Text("지금 검토 중인 근무표는 아직 저장되지 않았어요.") }
             .sheet(isPresented: $preview) {
                 if let image { ImportPhotoPreview(image: image) }
             }
@@ -97,6 +126,18 @@ struct ImportView: View {
     }
 }
 
+extension ImportDraft {
+    var reviewRoster: Roster { Roster(year: year, month: month, people: people) }
+
+    var reviewSaveMessage: String {
+        if let issue = reviewRoster.validationError { return issue }
+        let summary = "\(String(year))년 \(month)월 · 근무자 \(people.count)명"
+        let unknown = people.reduce(0) { $0 + $1.marks.filter { $0.isEmpty || $0 == "?" }.count }
+        if unknown > 0 { return "\(summary)\n미확인 \(unknown)칸은 미확인 상태로 저장해요." }
+        return warnings.isEmpty ? summary : "\(summary)\n검토 안내가 남아 있어요. 원본과 대조한 내용을 저장해요."
+    }
+}
+
 private struct ImageReadError: LocalizedError {
     var errorDescription: String? { "사진을 열 수 없어요. 다른 사진을 선택해 주세요." }
 }
@@ -121,18 +162,17 @@ private struct PersonCorrection: Identifiable {
 private struct DraftReview: View {
     @Binding var draft: ImportDraft
     let image: CGImage?
-    let onSave: (Roster) -> Void
+    let onSave: () -> Void
     @State private var editMonth = false
     @State private var editPerson: PersonCorrection?
     @State private var confirmSave = false
 
-    init(draft: Binding<ImportDraft>, image: CGImage?, onSave: @escaping (Roster) -> Void) {
+    init(draft: Binding<ImportDraft>, image: CGImage?, onSave: @escaping () -> Void) {
         _draft = draft
         self.image = image
         self.onSave = onSave
     }
 
-    private var roster: Roster { Roster(year: draft.year, month: draft.month, people: draft.people) }
     private var messages: [String] { draft.warnings }
     private func unknown(_ person: Person) -> Int {
         person.marks.filter { $0.isEmpty || $0 == "?" }.count
@@ -183,9 +223,9 @@ private struct DraftReview: View {
             } label: { Label("근무자 추가", systemImage: "person.badge.plus") }
         }
         Section {
-            if let problem = roster.validationError { Text(problem).font(.footnote).foregroundStyle(.red) }
+            if let problem = draft.reviewRoster.validationError { Text(problem).font(.footnote).foregroundStyle(.red) }
             Button("근무표 적용") { confirmSave = true }
-                .disabled(roster.validationError != nil)
+                .disabled(draft.reviewRoster.validationError != nil)
         }
         .sheet(isPresented: $editMonth) {
             ImportMonthEditor(year: draft.year, month: draft.month) { year, month in
@@ -209,12 +249,8 @@ private struct DraftReview: View {
         }
         .alert("이 근무표를 적용할까요?", isPresented: $confirmSave) {
             Button("취소", role: .cancel) {}
-            Button("적용") { onSave(roster) }
-        } message: {
-            let summary = "\(String(draft.year))년 \(draft.month)월 · 근무자 \(draft.people.count)명"
-            Text(unknownCount > 0 ? "\(summary)\n미확인 \(unknownCount)칸은 미확인 상태로 저장해요."
-                 : messages.isEmpty ? summary : "\(summary)\n검토 안내가 남아 있어요. 원본과 대조한 내용을 저장해요.")
-        }
+            Button("적용", action: onSave)
+        } message: { Text(draft.reviewSaveMessage) }
     }
 }
 
@@ -222,15 +258,36 @@ private struct ImportMonthEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var yearText: String
     @State private var month: Int
+    let originalYear: Int
+    let originalMonth: Int
     let onDone: (Int, Int) -> Void
 
     init(year: Int, month: Int, onDone: @escaping (Int, Int) -> Void) {
+        self.originalYear = year
+        self.originalMonth = month
         _yearText = State(initialValue: String(year))
         _month = State(initialValue: min(12, max(1, month)))
         self.onDone = onDone
     }
 
     var body: some View {
+        GuardedEditor(isDirty: yearText != String(originalYear) || month != originalMonth, canSave: validYear,
+                      message: validYear ? "연도와 월 변경을 검토 중인 근무표에 적용해요." : "네 자리 연도를 입력해 주세요.",
+                      onSave: applyMonth) { close in
+            editor(close: close)
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private var validYear: Bool { yearText.count == 4 && (1...9999).contains(Int(yearText) ?? 0) }
+
+    private func applyMonth() {
+        guard validYear, let year = Int(yearText) else { return }
+        onDone(year, month)
+        dismiss()
+    }
+
+    private func editor(close: @escaping () -> Void) -> some View {
         NavigationStack {
             Form {
                 TextField("연도", text: $yearText).keyboardType(.numberPad)
@@ -240,20 +297,19 @@ private struct ImportMonthEditor: View {
             }
             .navigationTitle("연도와 월 수정").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("취소") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("취소", action: close) }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("적용") { if let year = Int(yearText) { onDone(year, month); dismiss() } }
-                        .disabled(yearText.count != 4 || !(1...9999).contains(Int(yearText) ?? 0))
+                    Button("적용", action: applyMonth).disabled(!validYear)
                 }
             }
         }
-        .presentationDetents([.medium, .large])
     }
 }
 
 private struct ImportPersonEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State var person: Person
+    let original: Person
     let image: CGImage?
     let canDelete: Bool
     let onDone: (Person) -> Void
@@ -267,6 +323,7 @@ private struct ImportPersonEditor: View {
     init(person: Person, image: CGImage?, canDelete: Bool,
          onDone: @escaping (Person) -> Void, onDelete: @escaping () -> Void) {
         _person = State(initialValue: person)
+        original = person
         self.image = image
         self.canDelete = canDelete
         self.onDone = onDone
@@ -274,6 +331,31 @@ private struct ImportPersonEditor: View {
     }
 
     var body: some View {
+        GuardedEditor(isDirty: normalizedPerson(person) != normalizedPerson(original), canSave: !normalizedPerson(person).name.isEmpty,
+                      message: normalizedPerson(person).name.isEmpty ? "근무자 이름을 입력해 주세요." : "수정한 행을 검토 중인 근무표에 적용해요.",
+                      onSave: applyPerson) { close in
+            editor(close: close)
+        }
+    }
+
+    private func normalizedPerson(_ person: Person) -> Person {
+        var edited = person
+        edited.name = person.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        edited.marks = person.marks.map {
+            let trimmed = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? "?" : trimmed
+        }
+        return edited
+    }
+
+    private func applyPerson() {
+        let revised = normalizedPerson(person)
+        guard !revised.name.isEmpty else { return }
+        onDone(revised)
+        dismiss()
+    }
+
+    private func editor(close: @escaping () -> Void) -> some View {
         NavigationStack {
             Form {
                 Section("근무자") {
@@ -314,17 +396,9 @@ private struct ImportPersonEditor: View {
             }
             .navigationTitle("근무자 수정").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("취소") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("취소", action: close) }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("완료") {
-                        person.name = person.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                        person.marks = person.marks.map {
-                            let trimmed = $0.trimmingCharacters(in: .whitespacesAndNewlines)
-                            return trimmed.isEmpty ? "?" : trimmed
-                        }
-                        onDone(person)
-                        dismiss()
-                    }.disabled(person.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("완료", action: applyPerson).disabled(normalizedPerson(person).name.isEmpty)
                 }
             }
             .alert("이 근무자 행을 삭제할까요?", isPresented: $confirmDelete) {

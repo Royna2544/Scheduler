@@ -3,6 +3,32 @@ import SwiftUI
 import UIKit
 import UserNotifications
 
+extension Profile {
+    var normalizedForSettings: Profile {
+        var value = self
+        value.myName = myName.trimmingCharacters(in: .whitespacesAndNewlines)
+        value.titleTemplate = titleTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.calendarID == nil && value.titleTemplate.isEmpty { value.titleTemplate = Profile().titleTemplate }
+        return value
+    }
+
+    var settingsValidationError: String? {
+        let value = normalizedForSettings
+        if (value.dayAlarmMinutes != nil || value.nightAlarmMinutes != nil || value.calendarID != nil) && value.myName.isEmpty {
+            return "내 근무 알림과 일정에 사용할 이름을 선택해 주세요."
+        }
+        if !(0..<1440).contains(dayStart) || !(0..<1440).contains(nightStart) || dayStart >= nightStart {
+            return "주간 시작은 야간 시작보다 빨라야 해요."
+        }
+        if calendarID != nil && value.titleTemplate.isEmpty { return "일정 제목을 입력해 주세요." }
+        return nil
+    }
+
+    func hasSettingsChanges(from saved: Profile) -> Bool {
+        normalizedForSettings != saved.normalizedForSettings
+    }
+}
+
 struct SettingsView: View {
     @ObservedObject var store: ScheduleStore
     @Environment(\.dismiss) private var dismiss
@@ -36,12 +62,20 @@ struct SettingsView: View {
     private var needsName: Bool {
         (hasAlarms || profile.calendarID != nil) && profile.myName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
-    private var canSave: Bool {
-        !needsName && profile.dayStart < profile.nightStart &&
-        (profile.calendarID == nil || !profile.titleTemplate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    private func saveSettings() {
+        if let issue = profile.settingsValidationError { permissionMessage = issue; return }
+        if store.save(profile.normalizedForSettings) { dismiss() }
+        else { permissionMessage = store.errorMessage ?? "설정을 저장하지 못했어요." }
     }
 
     var body: some View {
+        GuardedEditor(isDirty: profile.hasSettingsChanges(from: store.profile), canSave: profile.settingsValidationError == nil,
+                      message: profile.settingsValidationError ?? "변경한 설정을 저장할 수 있어요.", onSave: saveSettings) { close in
+            editor(close: close)
+        }
+    }
+
+    private func editor(close: @escaping () -> Void) -> some View {
         NavigationStack {
             Form {
                 Section("내 근무") {
@@ -122,15 +156,9 @@ struct SettingsView: View {
             }
             .navigationTitle("설정")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("취소") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("닫기", action: close) }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("저장") {
-                        profile.myName = profile.myName.trimmingCharacters(in: .whitespacesAndNewlines)
-                        profile.titleTemplate = profile.titleTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if profile.titleTemplate.isEmpty { profile.titleTemplate = Profile().titleTemplate }
-                        if store.save(profile) { dismiss() }
-                        else { permissionMessage = store.errorMessage ?? "설정을 저장하지 못했어요." }
-                    }.disabled(!canSave)
+                    Button("저장", action: saveSettings).disabled(profile.settingsValidationError != nil)
                 }
             }
             .task(id: phase) { if phase == .active { await loadAccess() } }
@@ -176,18 +204,32 @@ struct SettingsView: View {
 }
 
 private struct AliasEditor: View {
-    @Environment(\.dismiss) private var dismiss
     let original: String
+    let originalAlias: String
     @State private var value: String
     let save: (String) -> Void
 
     init(original: String, alias: String, save: @escaping (String) -> Void) {
         self.original = original
+        self.originalAlias = alias
         _value = State(initialValue: alias)
         self.save = save
     }
 
     var body: some View {
+        GuardedEditor(isDirty: normalized(value) != normalized(originalAlias), onSave: apply) { close in
+            editor(close: close)
+        }
+    }
+
+    private func normalized(_ value: String) -> String {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed == original ? "" : trimmed
+    }
+
+    private func apply() { save(normalized(value)) }
+
+    private func editor(close: @escaping () -> Void) -> some View {
         NavigationStack {
             Form {
                 LabeledContent("근무표 원문", value: original)
@@ -195,9 +237,9 @@ private struct AliasEditor: View {
             }
             .navigationTitle("표시 이름 편집")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("취소") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("취소", action: close) }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("적용") { save(value.trimmingCharacters(in: .whitespacesAndNewlines)) }
+                    Button("적용", action: apply)
                 }
             }
         }
@@ -208,8 +250,41 @@ private struct LeadSetting: View {
     let label: String
     @Binding var lead: Int?
     @State private var editing = false
-    @State private var hours = ""
-    @State private var minutes = ""
+
+    private var formatted: String {
+        guard let lead, lead != 0 else { return "출근 시각" }
+        let h = lead / 60, m = lead % 60
+        let parts = [(h, "시간"), (m, "분")].filter { $0.0 > 0 }.map { "\($0.0)\($0.1)" }
+        return parts.joined(separator: " ") + " 전"
+    }
+
+    var body: some View {
+        Toggle(label, isOn: Binding(get: { lead != nil }, set: { on in
+            if on { editing = true } else { lead = nil }
+        })).sheet(isPresented: $editing) {
+            LeadEditor(label: label, initial: lead ?? 60) { minutes in
+                lead = minutes
+                editing = false
+            }
+        }
+        if lead != nil { Button("\(label) · \(formatted)") { editing = true } }
+    }
+}
+
+private struct LeadEditor: View {
+    let label: String
+    let initial: Int
+    let onDone: (Int) -> Void
+    @State private var hours: String
+    @State private var minutes: String
+
+    init(label: String, initial: Int, onDone: @escaping (Int) -> Void) {
+        self.label = label
+        self.initial = initial
+        self.onDone = onDone
+        _hours = State(initialValue: String(initial / 60))
+        _minutes = State(initialValue: String(initial % 60))
+    }
 
     private var total: Int? {
         let limit = Int(Int32.max)
@@ -219,28 +294,24 @@ private struct LeadSetting: View {
         return value <= limit ? value : nil
     }
 
-    private var formatted: String {
-        guard let lead, lead != 0 else { return "출근 시각" }
-        let h = lead / 60, m = lead % 60
-        let parts = [(h, "시간"), (m, "분")].filter { $0.0 > 0 }.map { "\($0.0)\($0.1)" }
-        return parts.joined(separator: " ") + " 전"
-    }
-
-    private func edit() {
-        hours = String((lead ?? 60) / 60)
-        minutes = String((lead ?? 60) % 60)
-        editing = true
-    }
-
     var body: some View {
-        Toggle(label, isOn: Binding(get: { lead != nil }, set: { on in
-            if on { edit() } else { lead = nil }
-        })).alert("\(label) 출근 알림", isPresented: $editing) {
-            TextField("시간 전", text: $hours).keyboardType(.numberPad)
-            TextField("분 전", text: $minutes).keyboardType(.numberPad)
-            Button("취소", role: .cancel) {}
-            Button("적용") { if let total { lead = total } }.disabled(total == nil)
+        GuardedEditor(isDirty: total != initial, canSave: total != nil,
+                      message: total == nil ? "시간과 분을 확인해 주세요." : "출근 알림 시각을 설정에 적용해요.",
+                      onSave: apply) { close in
+            NavigationStack {
+                Form {
+                    TextField("시간 전", text: $hours).keyboardType(.numberPad)
+                    TextField("분 전", text: $minutes).keyboardType(.numberPad)
+                }
+                .navigationTitle("\(label) 출근 알림").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("취소", action: close) }
+                    ToolbarItem(placement: .confirmationAction) { Button("적용", action: apply).disabled(total == nil) }
+                }
+            }
         }
-        if lead != nil { Button("\(label) · \(formatted)") { edit() } }
+        .presentationDetents([.medium, .large])
     }
+
+    private func apply() { if let total { onDone(total) } }
 }
