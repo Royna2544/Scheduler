@@ -46,6 +46,7 @@ struct HomeView: View {
             .onChange(of: store.rosters) { before, after in
                 let changed = after.values.filter { before[$0.key] != $0 }
                 guard changed.count == 1, let roster = changed.first else { return }
+                if tab == .calendar && before[roster.key] != nil && ScheduleDomain.monthKey(shownMonth) == roster.key { return }
                 let live = ScheduleDomain.activeSlot(at: .now, profile: store.profile)
                 if roster.key == ScheduleDomain.monthKey(live.date) { goToToday(); return }
                 if let first = ScheduleDomain.calendar.date(from: DateComponents(year: roster.year, month: roster.month, day: 1)) {

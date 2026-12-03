@@ -10,6 +10,11 @@ struct ImportCount {
     let value: Int
 }
 
+private func reading(_ text: String) -> String {
+    let clean = text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    return clean.isEmpty ? "글자 없음" : "‘" + String(clean.prefix(60)) + (clean.count > 60 ? "…’" : "’")
+}
+
 struct ImportDraft {
     var year: Int
     var month: Int
@@ -18,6 +23,8 @@ struct ImportDraft {
     var printedLastDay: Int?
     var notes: [String]
     var counts: [ImportCount] = []
+    var unreadMarks: [String: [Int: String]] = [:]
+    var dateColumnCount: Int?
 
     var warnings: [String] {
         var result = notes
@@ -26,8 +33,10 @@ struct ImportDraft {
         guard (1...9999).contains(year), (1...12).contains(month),
               let first = cal.date(from: DateComponents(year: year, month: month, day: 1)),
               let n = cal.range(of: .day, in: .month, for: first)?.count else { return result + ["연월을 확인해 주세요."] }
-        if let last = printedLastDay, last != n {
-            result.append("사진은 \(last)일까지이고 선택한 달은 \(n)일까지예요.")
+        if let columns = dateColumnCount, columns != n {
+            result.append("상단 날짜 행 · 사진 격자는 \(columns)칸, 선택한 \(String(year))년 \(month)월은 \(n)일까지예요.")
+        } else if let last = printedLastDay, last != n {
+            result.append("상단 날짜 행 마지막 열 · 판독 숫자는 \(last), 선택한 \(String(year))년 \(month)월은 \(n)일까지예요.")
         }
         let weekdays = ["일", "월", "화", "수", "목", "금", "토"]
         let start = cal.component(.weekday, from: first) - 1
@@ -35,14 +44,25 @@ struct ImportDraft {
             !(1...n).contains(day) || weekdays[(start + day - 1) % 7] != observedWeekdays[day]
         }
         if !wrong.isEmpty {
-            result.append("사진과 달력의 요일이 다른 날 · " + wrong.map { "\($0)일" }.joined(separator: ", "))
+            let details = wrong.map { day -> String in
+                let actual = reading(observedWeekdays[day] ?? "")
+                guard (1...n).contains(day) else { return "\(day)일 \(actual) (선택한 달에 없는 날짜)" }
+                return "\(day)일 사진 \(actual), 달력 ‘\(weekdays[(start + day - 1) % 7])’"
+            }
+            result.append("상단 요일 행 · " + details.joined(separator: " / "))
         }
-        let missing = people.reduce(0) { total, person in
-            total + (0..<n).filter { i in
-                i >= person.marks.count || person.marks[i].isEmpty || person.marks[i] == "?"
-            }.count
+        for (row, person) in people.enumerated() {
+            let missing = (1...n).filter { day in
+                day > person.marks.count || person.marks[day - 1].isEmpty || person.marks[day - 1] == "?"
+            }
+            if !missing.isEmpty {
+                let details = missing.map { day in
+                    if let raw = unreadMarks[person.name]?[day], !raw.isEmpty { return "\(day)일 \(reading(raw))" }
+                    return "\(day)일"
+                }
+                result.append("근무자 \(row + 1)행 \(person.name) · 미확인 근무: " + details.joined(separator: ", "))
+            }
         }
-        if missing > 0 { result.append("판독 확인이 필요한 근무 칸 · \(missing)개") }
         let mismatched = counts.filter { c in
             (1...n).contains(c.day) && people.filter {
                 $0.role == c.role && $0.marks.count >= c.day && $0.marks[c.day - 1] == c.mark
@@ -52,9 +72,13 @@ struct ImportDraft {
             let lines = mismatched.filter { $0.day == day }.map {
                 let group = $0.role == .staff ? "직원" : "사복"
                 let duty = $0.mark == "○" ? "주간" : "야간"
-                return "\(group) \(duty) 표 \($0.value)명"
+                let summary = $0
+                let actual = people.filter { person in
+                    person.role == summary.role && person.marks.count >= day && person.marks[day - 1] == summary.mark
+                }.count
+                return "\(group) \(duty) · 집계표 \(summary.value)명, 근무자 표 \(actual)명"
             }
-            result.append("\(day)일 인원 확인 · " + lines.joined(separator: ", "))
+            result.append("하단 근무인원 \(day)일 열 · " + lines.joined(separator: " / "))
         }
         return result
     }
@@ -62,11 +86,12 @@ struct ImportDraft {
 
 enum ImportRecognizer {
     enum Failure: LocalizedError {
-        case grid, image
+        case grid(ImportGrid.Evidence)
+        case stage(String, String)
         var errorDescription: String? {
             switch self {
-            case .grid: return "날짜 격자를 찾을 수 없어요. 제목과 근무표 전체가 정면으로 보이는 사진을 선택해 주세요."
-            case .image: return "사진을 읽을 수 없어요."
+            case .grid(let evidence): return evidence.description
+            case .stage(let field, let reason): return "\(field) · \(reason)"
             }
         }
     }
@@ -75,40 +100,42 @@ enum ImportRecognizer {
         let (image, grid) = try locate(in: input)
         var notes: [String] = []
         let headingBounds = CGRect(x: 0, y: 0, width: image.width, height: grid.y[0])
-        let heading = try image.cropping(to: headingBounds).map {
-            try text(in: $0).map(\.word).joined(separator: " ")
-        } ?? ""
+        let heading: String
+        do {
+            heading = try image.cropping(to: headingBounds).map {
+                try text(in: $0).map(\.word).joined(separator: " ")
+            } ?? ""
+        } catch { throw Failure.stage("날짜 격자 위 제목·연도 영역", error.localizedDescription) }
         let year = firstInt(#"(?<![0-9])((?:19|20|21)[0-9]{2})(?:\s*년)?"#, in: heading)
         let month = firstInt(#"(?<![0-9])(1[0-2]|0?[1-9])\s*월"#, in: heading)
-        if year == nil { notes.append("사진에서 연도를 확인하지 못했어요. 연도를 직접 확인해 주세요.") }
-        if month == nil { notes.append("사진에서 월을 확인하지 못했어요. 월을 직접 확인해 주세요.") }
+        if year == nil || month == nil {
+            let fields = [year == nil ? "연도" : nil, month == nil ? "월" : nil].compactMap { $0 }.joined(separator: "·")
+            notes.append("날짜 격자 위 제목의 \(fields) 미확인 · 판독: \(reading(heading)). ‘연도와 월’에서 확인해 주세요.")
+        }
 
         let days = Array(1...grid.days)
-        let columns = try atlas(days.map { grid.header($0, 0) }, image)
-        let wrongColumns = days.filter { d in Int(columns[d - 1]).map { $0 != d } ?? false }
-        if !wrongColumns.isEmpty {
-            notes.append("날짜 번호를 확인해 주세요 · " + wrongColumns.map { "\($0)일" }.joined(separator: ", "))
-        }
-        if Int(columns.last ?? "") != grid.days { notes.append("사진에서 마지막 날짜 숫자를 확인해 주세요.") }
+        let columns = try atlas(days.map { grid.header($0, 0) }, image) { "상단 날짜 행 \($0 + 1)열" }
+        if let issue = dateHeaderWarning(columns) { notes.append(issue) }
         let weekdayRects = days.map { grid.header($0, 1) }
-        let rawWeekdays = try atlas(weekdayRects, image)
+        let rawWeekdays = try atlas(weekdayRects, image) { "상단 요일 행 \($0 + 1)일 열" }
         var observed: [Int: String] = [:]
         for (i, rect) in weekdayRects.enumerated() {
             let word = grid.raster.glyph(rect)?.best(in: ImportFont.weekdays) ?? rawWeekdays[i]
             if ["월", "화", "수", "목", "금", "토", "일"].contains(word) { observed[i + 1] = word }
         }
         if observed.count < grid.days {
-            notes.append("사진에서 요일 \(observed.count)/\(grid.days)개를 확인했어요. 연월을 확인해 주세요.")
+            let missing = days.filter { observed[$0] == nil }.map { "\($0)일 \(reading(rawWeekdays[$0 - 1]))" }
+            notes.append("상단 요일 행 미확인 · " + missing.joined(separator: ", "))
         }
 
         let rows = Array(0..<grid.rowCount)
-        let names = try atlas(rows.map(grid.name), image)
-        let roles = try atlas(rows.map(grid.role), image)
+        let names = try atlas(rows.map(grid.name), image) { "왼쪽 성명 열 근무자 \($0 + 1)행" }
+        let roles = try atlas(rows.map(grid.role), image) { "왼쪽 순번·사복 열 근무자 \($0 + 1)행" }
         var unresolved: [CGRect] = [], positions: [(Int, Int)] = []
         var people: [Person] = []
         for r in rows {
             let word = names[r].trimmingCharacters(in: .whitespacesAndNewlines)
-            if word.isEmpty { notes.append("\(r + 1)번째 행 이름을 확인해 주세요.") }
+            if word.isEmpty { notes.append("왼쪽 성명 열 · 근무자 \(r + 1)행에서 이름을 읽지 못했어요.") }
             let roleGlyph = grid.raster.glyph(grid.role(r))
             let shape = roleGlyph?.best(in: ImportFont.roles)
             let role: PersonRole
@@ -118,7 +145,7 @@ enum ImportRecognizer {
                 role = .staff
                 if shape != "직원", !roles[r].contains("직원"), Int(roles[r]) == nil,
                    roleGlyph?.best(in: ImportFont.digits) == nil {
-                    notes.append("\(r + 1)번째 행의 직원·사복 구분을 확인해 주세요.")
+                    notes.append("왼쪽 순번·사복 열 · 근무자 \(r + 1)행 \(word), 판독: \(reading(roles[r])). 직원으로 임시 분류했어요.")
                 }
             }
             var marks = [String](repeating: "?", count: grid.days)
@@ -131,16 +158,34 @@ enum ImportRecognizer {
             }
             people.append(Person(name: word.isEmpty ? "이름 확인 \(r + 1)" : word, role: role, marks: marks))
         }
-        let fallback = try atlas(unresolved, image)
-        for (i, position) in positions.enumerated() {
-            people[position.0].marks[position.1] = normalizedMark(fallback[i])
+        let fallback = try atlas(unresolved, image) { index in
+            let (row, column) = positions[index]
+            return "근무자 \(row + 1)행 \(people[row].name) · \(column + 1)일 열"
         }
-        let counts = try summary(in: image, grid: grid)
-        if counts.isEmpty { notes.append("하단 근무인원 집계를 읽지 못했어요.") }
-        else if counts.count < 4 * days.count { notes.append("하단 집계 \(4 * days.count)칸 중 \(counts.count)칸을 읽었어요.") }
+        let nameCounts = Dictionary(grouping: people, by: \.name).mapValues(\.count)
+        var unread: [String: [Int: String]] = [:]
+        for (i, position) in positions.enumerated() {
+            let value = normalizedMark(fallback[i])
+            let name = people[position.0].name
+            people[position.0].marks[position.1] = value
+            if value == "?", !fallback[i].isEmpty, nameCounts[name] == 1 {
+                unread[name, default: [:]][position.1 + 1] = fallback[i]
+            }
+        }
+        let counts = try summary(in: image, grid: grid, notes: &notes)
         let now = Calendar(identifier: .gregorian).dateComponents([.year, .month], from: Date())
         return ImportDraft(year: year ?? now.year ?? 2000, month: month ?? now.month ?? 1, people: people,
-                           observedWeekdays: observed, printedLastDay: grid.days, notes: notes, counts: counts)
+                           observedWeekdays: observed, printedLastDay: columns.last.flatMap { Int($0) },
+                           notes: notes, counts: counts, unreadMarks: unread, dateColumnCount: grid.days)
+    }
+
+    static func dateHeaderWarning(_ columns: [String]) -> String? {
+        let issues = columns.enumerated().compactMap { index, text -> String? in
+            let day = index + 1
+            guard Int(text) != day else { return nil }
+            return "\(day)열(예상 \(day)일): \(reading(text))"
+        }
+        return issues.isEmpty ? nil : "상단 날짜 번호 행 · " + issues.joined(separator: ", ")
     }
 
     static func normalizedMark(_ raw: String) -> String {
@@ -158,18 +203,25 @@ enum ImportRecognizer {
         }
     }
 
-    private static func summary(in image: CGImage, grid: ImportGrid) throws -> [ImportCount] {
+    private static func summary(in image: CGImage, grid: ImportGrid, notes: inout [String]) throws -> [ImportCount] {
         let gap = max(3, (grid.y.last! - grid.y[2]) / max(1, grid.rowCount) / 2)
         var bounds: [Int] = []
         for y in grid.footer where bounds.last.map({ y - $0 > gap }) ?? true { bounds.append(y) }
-        guard bounds.count >= 7 else { return [] }
+        guard bounds.count >= 7 else {
+            notes.append("하단 ‘근무인원’ 표 · 6개 집계 행을 나누는 가로 경계선 7개 중 \(bounds.count)개를 찾았어요. 사진 아래쪽에 집계표 끝까지 보이는지 확인해 주세요.")
+            return []
+        }
         let labels = (0..<6).map { grid.rect(grid.divider, bounds[$0], grid.x[0], bounds[$0 + 1]) }
-        let words = try atlas(labels, image)
+        let words = try atlas(labels, image) { "하단 근무인원 표 행 제목 \($0 + 1)행" }
         let expected = ["직원", "사복", "전체", "직원", "사복", "전체"]
         let guards = labels.indices.filter {
             words[$0] == expected[$0] || grid.raster.glyph(labels[$0])?.best(in: ImportFont.roles) == expected[$0]
         }
-        guard guards.count >= 3 else { return [] }
+        guard guards.count >= 3 else {
+            let details = expected.indices.filter { !guards.contains($0) }.map { "\($0 + 1)행 예상 ‘\(expected[$0])’, 판독 \(reading(words[$0]))" }
+            notes.append("하단 근무인원 표 왼쪽 행 제목 미확인 · " + details.joined(separator: " / "))
+            return []
+        }
         var entries: [ImportCount] = [], missing: [(Int, Int)] = [], rects: [CGRect] = []
         func entry(_ row: Int, _ day: Int, _ value: Int) -> ImportCount {
             ImportCount(day: day, role: row == 0 || row == 3 ? .staff : .service,
@@ -182,8 +234,15 @@ enum ImportRecognizer {
                 entries.append(entry(row, day, value))
             } else { missing.append((row, day)); rects.append(area) }
         } }
-        for (i, word) in try atlas(rects, image).enumerated() {
+        func summaryRow(_ row: Int) -> String { "\(row < 3 ? "주간" : "야간") \(row == 0 || row == 3 ? "직원" : "사복")" }
+        var unread: [Int: [String]] = [:]
+        let raw = try atlas(rects, image) { i in "하단 근무인원 \(summaryRow(missing[i].0)) · \(missing[i].1)일 열" }
+        for (i, word) in raw.enumerated() {
             if let value = Int(word), (0...99).contains(value) { entries.append(entry(missing[i].0, missing[i].1, value)) }
+            else { unread[missing[i].0, default: []].append("\(missing[i].1)일 \(reading(word))") }
+        }
+        for row in unread.keys.sorted() {
+            notes.append("하단 근무인원 \(summaryRow(row)) 행 · 숫자 미확인: " + (unread[row] ?? []).joined(separator: ", "))
         }
         return entries
     }
@@ -211,14 +270,17 @@ enum ImportRecognizer {
 
     /// Separate narrow cells before Vision sees them. Reading an entire row tends
     /// to combine marks from adjacent dates into one text observation.
-    private static func atlas(_ areas: [CGRect], _ image: CGImage) throws -> [String] {
+    private static func atlas(_ areas: [CGRect], _ image: CGImage, location: (Int) -> String) throws -> [String] {
         let width = 176, height = 72, perPage = 24
         var result = [String](repeating: "", count: areas.count)
         for start in stride(from: 0, to: areas.count, by: perPage) {
             let count = min(perPage, areas.count - start), h = count * height
+            func source() -> String {
+                count == 1 ? location(start) : "\(location(start)) ~ \(location(start + count - 1)) 판독 묶음"
+            }
             guard let context = CGContext(data: nil, width: width, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                           space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else {
-                throw Failure.image
+                throw Failure.stage(source(), "판독용 이미지를 생성하지 못했어요.")
             }
             context.setFillColor(gray: 1, alpha: 1)
             context.fill(CGRect(x: 0, y: 0, width: width, height: h))
@@ -231,8 +293,10 @@ enum ImportRecognizer {
                 context.draw(cell, in: CGRect(x: (CGFloat(width) - w) / 2, y: CGFloat(h - (i + 1) * height) + (CGFloat(height) - cellHeight) / 2,
                                               width: w, height: cellHeight))
             }
-            guard let page = context.makeImage() else { throw Failure.image }
-            let words = try text(in: page).sorted { $0.box.minX < $1.box.minX }
+            guard let page = context.makeImage() else { throw Failure.stage(source(), "판독용 이미지를 생성하지 못했어요.") }
+            let words: [Word]
+            do { words = try text(in: page).sorted { $0.box.minX < $1.box.minX } }
+            catch { throw Failure.stage(source(), error.localizedDescription) }
             for item in words {
                 let row = Int((1 - item.box.midY) * CGFloat(count))
                 if (0..<count).contains(row), item.box.height * CGFloat(count) <= 1.1 {
@@ -244,13 +308,15 @@ enum ImportRecognizer {
     }
 
     private static func locate(in image: CGImage) throws -> (CGImage, ImportGrid) {
-        if let grid = ImportGrid.detect(image) { return (image, grid) }
+        var evidence = ImportGrid.Evidence()
+        if let grid = ImportGrid.detect(image, evidence: &evidence) { return (image, grid) }
         let request = VNDetectRectanglesRequest()
         request.maximumObservations = 5
         request.minimumAspectRatio = 0.25
         request.minimumSize = 0.35
         request.quadratureTolerance = 30
-        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+        do { try VNImageRequestHandler(cgImage: image, options: [:]).perform([request]) }
+        catch { throw Failure.stage("사진의 근무표 바깥 테두리 찾기", error.localizedDescription) }
         let source = CIImage(cgImage: image)
         let context = CIContext()
         func point(_ p: CGPoint) -> CIVector {
@@ -267,9 +333,9 @@ enum ImportRecognizer {
             guard flat.extent.width >= 180, flat.extent.height >= 80,
                   flat.extent.width * flat.extent.height <= 10_000_000,
                   let candidate = context.createCGImage(flat, from: flat.extent),
-                  let grid = ImportGrid.detect(candidate) else { continue }
+                  let grid = ImportGrid.detect(candidate, evidence: &evidence) else { continue }
             return (candidate, grid)
         }
-        throw Failure.grid
+        throw Failure.grid(evidence)
     }
 }

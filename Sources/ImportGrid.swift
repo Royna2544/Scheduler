@@ -22,8 +22,35 @@ struct ImportGrid {
         CGRect(x: l, y: t, width: r - l, height: b - t)
     }
 
+    struct Evidence {
+        var readPixels = false
+        var horizontalLines = 0
+        var verticalLines = 0
+        var adjacentDates = 0
+
+        var description: String {
+            if !readPixels { return "표의 격자를 찾기 전, 사진을 명암 이미지로 변환하지 못했어요." }
+            if horizontalLines < 5 {
+                return "근무표 본문 · 가로 경계선 \(horizontalLines)개를 찾았어요. 상단 날짜·요일 행부터 근무자 행까지 가로선이 이어지는 사진을 선택해 주세요."
+            }
+            if verticalLines < 30 {
+                return "상단 날짜·요일 행과 첫 근무자 행 · 세로 경계선이 한 구간에서 최대 \(verticalLines)개 보였어요. 왼쪽 성명부터 마지막 날짜 열까지 포함해 주세요."
+            }
+            if adjacentDates < 28 {
+                return "상단 날짜 행 · 일정한 간격으로 연속된 날짜 칸을 최대 \(adjacentDates)개 찾았어요. 1일부터 월말까지 28~31개 날짜 칸이 보이는지 확인해 주세요."
+            }
+            return "근무자 행 · 상단 날짜 칸 \(adjacentDates)개를 찾았지만, 그 아래 근무자 표의 가로·세로 경계가 이어지는 구간을 구분하지 못했어요."
+        }
+    }
+
     static func detect(_ image: CGImage) -> ImportGrid? {
+        var evidence = Evidence()
+        return detect(image, evidence: &evidence)
+    }
+
+    static func detect(_ image: CGImage, evidence: inout Evidence) -> ImportGrid? {
         guard let raster = ImportRaster(image) else { return nil }
+        evidence.readPixels = true
         let w = raster.width, h = raster.height
         let step = max(1, w / 1200)
         var densities = [Int](repeating: 0, count: h)
@@ -32,6 +59,7 @@ struct ImportGrid {
         }
         guard let peak = densities.max(), peak * step > w * 3 / 10 else { return nil }
         let lines = centers(h) { densities[$0] * 100 > peak * 62 }
+        evidence.horizontalLines = max(evidence.horizontalLines, lines.count)
         guard lines.count >= 5 else { return nil }
         let spacing = max(4, w / 480)
         for index in 0..<(lines.count - 3) {
@@ -43,6 +71,7 @@ struct ImportGrid {
                 return 100 * hits / max(1, b - a - 1)
             }
             let vertical = centers(w) { support($0, top, bottom) > 80 }
+            evidence.verticalLines = max(evidence.verticalLines, vertical.count)
             guard vertical.count >= 30 else { continue }
             for start in 1..<(vertical.count - 28) {
                 let pitch = Double(vertical[start + 28] - vertical[start]) / 28
@@ -52,6 +81,7 @@ struct ImportGrid {
                       abs(Double(vertical[end + 1] - vertical[end]) - pitch) < max(2.5, pitch * 0.20) {
                     end += 1
                 }
+                evidence.adjacentDates = max(evidence.adjacentDates, end - start)
                 guard end - start >= 28 else { continue }
                 let xs = Array(vertical[start...end])
                 var main = [top]

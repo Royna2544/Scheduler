@@ -8,6 +8,7 @@ struct HomeCalendarView: View {
     let onToday: () -> Void
     let onImport: () -> Void
     @Environment(\.colorScheme) private var colorScheme
+    @State private var editingDay: CalendarDayEdit?
 
     private let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 2), count: 7)
     private var calendar: Calendar { ScheduleDomain.calendar }
@@ -34,6 +35,9 @@ struct HomeCalendarView: View {
                         Button("근무표 가져오기", action: onImport).buttonStyle(.bordered)
                     }
                     .frame(maxWidth: .infinity)
+                } else {
+                    Text("날짜를 길게 누르면 그날의 근무를 수정할 수 있어요.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
             }
             .padding(.horizontal, 14)
@@ -41,6 +45,7 @@ struct HomeCalendarView: View {
             .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)
         }
+        .sheet(item: $editingDay) { draft in CalendarDayEditor(draft: draft, store: store) }
     }
 
     private func monthName(_ number: Int) -> String { "\(yearNumber)년 \(number)월" }
@@ -118,12 +123,13 @@ struct HomeCalendarView: View {
         }
     }
 
+    @ViewBuilder
     private func dayCell(date: Date, number: Int, mark: String, sunday: Bool) -> some View {
         let selected = calendar.isDate(date, inSameDayAs: selectedDate)
         let today = calendar.isDateInToday(date)
         let label = ScheduleDomain.markLabel(mark)
         let color = Shift.allCases.first { $0.mark == mark }?.homeInk(in: colorScheme) ?? .secondary
-        return Button { onDate(date) } label: {
+        let button = Button { onDate(date) } label: {
             VStack(spacing: 3) {
                 Text(verbatim: String(number)).font(.body.weight(.medium))
                     .foregroundStyle(sunday ? Color.red : Color.primary)
@@ -140,9 +146,34 @@ struct HomeCalendarView: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .accessibilityLabel("\(HomeDates.dayTitle(date)) \(label)")
+        .accessibilityIdentifier("calendar-day-\(ScheduleDomain.monthKey(date))-\(number)")
         .accessibilityAddTraits(selected ? .isSelected : [])
+        if let roster {
+            let edit = { editingDay = CalendarDayEdit(date: date, roster: roster) }
+            button.buttonStyle(CalendarDayButtonStyle(onHold: edit))
+                .accessibilityAction(named: Text("이날 근무 수정"), edit)
+        } else {
+            button.buttonStyle(.plain)
+        }
     }
 
+}
+
+private struct CalendarDayButtonStyle: PrimitiveButtonStyle {
+    let onHold: () -> Void
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .gesture(LongPressGesture(minimumDuration: 0.5, maximumDistance: 12)
+                .exclusively(before: TapGesture())
+                .onEnded { result in
+                    switch result {
+                    case .first: onHold()
+                    case .second: configuration.trigger()
+                    }
+                })
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { configuration.trigger() }
+    }
 }

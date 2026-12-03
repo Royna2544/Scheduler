@@ -10,7 +10,21 @@ final class ScheduleStore: ObservableObject {
     private static let profileKey = "scheduler.v1.profile"
     private static let rosterPrefix = "scheduler.v1.roster."
 
-    init(defaults: UserDefaults = .standard) {
+    convenience init() {
+        #if DEBUG && targetEnvironment(simulator)
+        let environment = ProcessInfo.processInfo.environment
+        if let key = environment["SCHEDULER_UI_TEST_SESSION"], let session = UUID(uuidString: key),
+           let suite = UserDefaults(suiteName: "com.royna.sched.uitests." + session.uuidString) {
+            self.init(defaults: suite)
+            if rosters.isEmpty, let json = environment["SCHEDULER_UI_TEST_ROSTER"],
+               let roster = try? JSONDecoder().decode(Roster.self, from: Data(json.utf8)) { save(roster) }
+            return
+        }
+        #endif
+        self.init(defaults: .standard)
+    }
+
+    init(defaults: UserDefaults) {
         self.defaults = defaults
         let decoder = JSONDecoder()
         var restored: [String: Roster] = [:]

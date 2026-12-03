@@ -54,7 +54,8 @@ struct ImportView: View {
                         HStack(spacing: 12) { ProgressView(); Text("근무표를 읽는 중…") }
                     }
                     if let error {
-                        Text(error).foregroundStyle(.red)
+                        Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+                            .textSelection(.enabled)
                         if image != nil && draft == nil {
                             Button("원본을 보며 직접 입력") {
                                 let month = ScheduleDomain.calendar.dateComponents([.year, .month], from: Date())
@@ -192,9 +193,10 @@ private struct DraftReview: View {
             }
             ForEach(messages, id: \.self) { message in
                 Label(message, systemImage: "exclamationmark.triangle").font(.subheadline)
+                    .textSelection(.enabled)
             }
             if unknownCount > 0 {
-                Label("미확인 \(unknownCount)칸 · 이름을 눌러 해당 날짜를 수정해 주세요.",
+                Label("미확인 \(unknownCount)칸 · 아래 근무자 이름을 누르고 ‘미확인 칸만 보기’에서 수정해 주세요.",
                       systemImage: "questionmark.circle").font(.subheadline)
             }
         }
