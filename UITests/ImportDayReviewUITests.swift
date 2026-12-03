@@ -30,31 +30,40 @@ final class ImportDayReviewUITests: XCTestCase {
         XCTAssertTrue(second.label.contains("1건"))
         app.buttons["다음 날"].tap()
         XCTAssertTrue(app.staticTexts["review-selected-date"].label.contains("2일"))
+        let secondIssue = app.descendants(matching: .any).matching(identifier: "review-issue-2-0").firstMatch
+        XCTAssertTrue(secondIssue.waitForExistence(timeout: 5))
+        XCTAssertTrue(secondIssue.label.contains("직원A"))
         let staffMenu = app.buttons["review-menu-0-2"]
         reveal(staffMenu, in: app, scrollDownPage: true)
         XCTAssertEqual(app.textFields["review-mark-0-2"].value as? String, "미확인")
         staffMenu.tap()
-        app.buttons["야간"].tap()
+        app.buttons["duty-option-야간"].tap()
         reveal(second, in: app, scrollDownPage: false)
         XCTAssertTrue(second.label.contains("0건"))
         app.buttons["이전 날"].tap()
         XCTAssertTrue(app.staticTexts["review-selected-date"].label.contains("1일"))
 
-        let strip = app.scrollViews["review-date-strip"]
-        XCTAssertTrue(strip.waitForExistence(timeout: 5))
         let last = app.buttons["review-day-\(count)"]
-        for _ in 0..<12 {
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let y = first.frame.midY - app.frame.minY
+        let right = origin.withOffset(CGVector(dx: app.frame.width * 0.82, dy: y))
+        let left = origin.withOffset(CGVector(dx: app.frame.width * 0.18, dy: y))
+        for _ in 0..<10 {
             if last.exists && last.isHittable { break }
-            strip.swipeLeft()
+            right.press(forDuration: 0.05, thenDragTo: left)
         }
         XCTAssertTrue(last.isHittable)
         XCTAssertTrue(last.label.contains("1건"))
         last.tap()
+        let lastIssue = app.descendants(matching: .any).matching(identifier: "review-issue-\(count)-0").firstMatch
+        XCTAssertTrue(lastIssue.waitForExistence(timeout: 5))
+        XCTAssertTrue(lastIssue.label.contains("사복B"))
+        XCTAssertFalse(secondIssue.exists)
         let serviceMenu = app.buttons["review-menu-1-\(count)"]
         reveal(serviceMenu, in: app, scrollDownPage: true)
         XCTAssertEqual(app.textFields["review-mark-1-\(count)"].value as? String, "미확인")
         serviceMenu.tap()
-        app.buttons["출장"].tap()
+        app.buttons["duty-option-출장"].tap()
         let apply = app.buttons["근무표 적용"]
         reveal(apply, in: app, scrollDownPage: true)
         apply.tap()

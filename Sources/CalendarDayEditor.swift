@@ -99,12 +99,7 @@ struct CalendarDayEditor: View {
                 TextField("근무명 직접 입력", text: value)
                     .autocorrectionDisabled()
                     .accessibilityLabel("\(person.name) 근무")
-                Menu {
-                    ForEach(CalendarDayEdit.choices, id: \.self) { mark in
-                        Button(ScheduleDomain.markLabel(mark)) { value.wrappedValue = ScheduleDomain.markLabel(mark) }
-                    }
-                } label: { Image(systemName: "chevron.up.chevron.down").frame(minWidth: 44, minHeight: 32) }
-                .accessibilityLabel("\(person.name) 근무 선택")
+                DutyChoiceButton(label: "\(person.name) 근무 선택", value: value)
             }
         }
     }
@@ -119,5 +114,43 @@ struct CalendarDayEditor: View {
             if store.save(revised) { dismiss() }
             else { error = store.errorMessage ?? "근무표를 저장하지 못했어요." }
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+struct DutyChoiceButton: View {
+    let label: String
+    @Binding var value: String
+    @State private var showing = false
+
+    var body: some View {
+        Button { showing = true } label: {
+            Image(systemName: "chevron.up.chevron.down").frame(minWidth: 44, minHeight: 36)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(label)
+        .sheet(isPresented: $showing) {
+            NavigationStack {
+                List(CalendarDayEdit.choices, id: \.self) { mark in
+                    let title = ScheduleDomain.markLabel(mark)
+                    Button {
+                        value = title
+                        showing = false
+                    } label: {
+                        HStack {
+                            Text(title)
+                            Spacer()
+                            if value == title { Image(systemName: "checkmark").accessibilityHidden(true) }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("duty-option-\(title)")
+                }
+                .navigationTitle(label)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("취소") { showing = false } }
+                }
+            }
+        }
     }
 }

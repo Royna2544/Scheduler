@@ -17,16 +17,22 @@ final class CalendarDayUITests: XCTestCase {
         let count = try XCTUnwrap(calendar.range(of: .day, in: .month, for: initial)).count
         let key = String(format: "%04d-%02d", year, month)
         let data: [String: Any] = ["year": year, "month": month, "people": [
-            ["name": "직원A", "role": "staff", "marks": Array(repeating: "○", count: count)],
+            ["name": "StaffA", "role": "staff", "marks": Array(repeating: "○", count: count)],
             ["name": "사복B", "role": "service", "marks": Array(repeating: "비", count: count)]
         ]]
         app.launchEnvironment["SCHEDULER_UI_TEST_SESSION"] = UUID().uuidString
         app.launchEnvironment["SCHEDULER_UI_TEST_ROSTER"] = String(decoding: try JSONSerialization.data(withJSONObject: data), as: UTF8.self)
         app.launch()
         app.buttons["설정"].tap()
-        app.buttons["근무표 명단에서 선택"].tap()
-        app.buttons["직원A"].tap()
-        app.navigationBars["설정"].buttons["저장"].tap()
+        let ownName = app.textFields["내 이름"]
+        XCTAssertTrue(ownName.waitForExistence(timeout: 5))
+        ownName.tap()
+        ownName.typeText("StaffA")
+        XCTAssertEqual(ownName.value as? String, "StaffA")
+        let settings = app.navigationBars["설정"]
+        settings.buttons["저장"].tap()
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: settings)
+        XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 5), .completed)
         let calendarTab = app.tabBars.buttons["달력"]
         XCTAssertTrue(calendarTab.waitForExistence(timeout: 5))
         calendarTab.tap()
@@ -39,14 +45,14 @@ final class CalendarDayUITests: XCTestCase {
         calendarTab.tap()
         XCTAssertTrue(cell.waitForExistence(timeout: 5))
         cell.press(forDuration: 0.85)
-        let staffMark = app.textFields["직원A 근무"]
+        let staffMark = app.textFields["StaffA 근무"]
         let serviceMark = app.textFields["사복B 근무"]
         XCTAssertTrue(staffMark.waitForExistence(timeout: 5))
         XCTAssertTrue(serviceMark.exists)
-        app.buttons["직원A 근무 선택"].tap()
-        app.buttons["야간"].tap()
+        app.buttons["StaffA 근무 선택"].tap()
+        app.buttons["duty-option-야간"].tap()
         app.buttons["사복B 근무 선택"].tap()
-        app.buttons["출장"].tap()
+        app.buttons["duty-option-출장"].tap()
         app.buttons["닫기"].tap()
         let prompt = app.alerts["저장할까요?"]
         XCTAssertTrue(prompt.waitForExistence(timeout: 5))

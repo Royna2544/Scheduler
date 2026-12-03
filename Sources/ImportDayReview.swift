@@ -74,6 +74,8 @@ struct ImportDayReview: View {
                 ForEach(messages.indices, id: \.self) { index in
                     Label(messages[index], systemImage: "exclamationmark.triangle")
                         .font(.subheadline).textSelection(.enabled)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel(messages[index])
                         .accessibilityIdentifier("review-issue-\(day)-\(index)")
                 }
             }
@@ -120,14 +122,8 @@ struct ImportDayReview: View {
                     .autocorrectionDisabled()
                     .accessibilityLabel("\(name) \(day)일 근무")
                     .accessibilityIdentifier("review-mark-\(row)-\(day)")
-                Menu {
-                    ForEach(CalendarDayEdit.choices, id: \.self) { mark in
-                        Button(ScheduleDomain.markLabel(mark)) { value.wrappedValue = ScheduleDomain.markLabel(mark) }
-                    }
-                } label: { Image(systemName: "chevron.up.chevron.down").frame(minWidth: 44, minHeight: 32) }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("\(name) \(day)일 근무 선택")
-                .accessibilityIdentifier("review-menu-\(row)-\(day)")
+                DutyChoiceButton(label: "\(name) \(day)일 근무 선택", value: value)
+                    .accessibilityIdentifier("review-menu-\(row)-\(day)")
             }
         }
     }
