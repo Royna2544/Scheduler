@@ -16,27 +16,46 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v6
+      - name: Archive unsigned Release for iPhone
+        run: |
+          xcodebuild archive -project Scheduler.xcodeproj -scheme Scheduler \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath build/device -archivePath build/Scheduler-unsigned.xcarchive \
+            CODE_SIGNING_ALLOWED=NO
       - name: Select an available iPhone simulator
         id: simulator
         run: |
           xcodebuild -version
-          xcodebuild -project Scheduler.xcodeproj -scheme Scheduler -showdestinations > "$RUNNER_TEMP/destinations.txt"
           python3 - <<'PY'
-          import os, re
-          from pathlib import Path
-          destinations = Path(os.environ["RUNNER_TEMP"], "destinations.txt").read_text()
-          # xcodebuild only lists runtimes usable with the currently selected Xcode here.
-          available = destinations.split("Ineligible destinations")[0]
-          for line in available.splitlines():
-              if "platform:iOS Simulator" in line and re.search(r"name:iPhone(?:\s|,|})", line):
-                  device = re.search(r"\bid:\s*([A-Fa-f0-9-]{36})\b", line)
-                  if device:
-                      with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-                          print(f"id={device[1]}", file=output)
-                      print(line.strip())
+          import json, os, subprocess
+          def sim_list(kind):
+              return json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', kind, '-j']))[kind]
+          def ios_runtimes():
+              return sorted((r for r in sim_list('runtimes') if r.get('isAvailable') and '.iOS-' in r['identifier']),
+                            key=lambda r: tuple(map(int, r['version'].split('.'))), reverse=True)
+          runtimes = ios_runtimes()
+          if not runtimes:
+              subprocess.run(['xcodebuild', '-downloadPlatform', 'iOS'], check=True)
+              runtimes = ios_runtimes()
+          devices = sim_list('devices')
+          for runtime in runtimes:
+              rid = runtime['identifier']
+              existing = next((d for d in devices.get(rid, []) if d.get('isAvailable') and d['name'].startswith('iPhone')), None)
+              if existing:
+                  udid = existing['udid']
+                  break
+              types = runtime.get('supportedDeviceTypes') or sim_list('devicetypes')
+              for t in types:
+                  if 'iPhone-' not in t['identifier']: continue
+                  creation = subprocess.run(['xcrun', 'simctl', 'create', 'Scheduler CI iPhone', t['identifier'], rid], capture_output=True, text=True)
+                  if creation.returncode == 0:
+                      udid = creation.stdout.strip()
                       break
-          else:
-              raise SystemExit(f"No compatible iPhone simulator:\n{destinations}")
+              else: continue
+              break
+          else: raise SystemExit('No compatible iOS runtime or device type')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out: print('id=' + udid, file=out)
+          print(f'Testing with {rid}: {udid}')
           PY
       - name: Build and test on iPhone Simulator
         env:
@@ -47,12 +66,6 @@ jobs:
             -configuration Debug -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
             -parallel-testing-enabled NO -derivedDataPath build/simulator \
             -resultBundlePath build/SchedulerTests.xcresult
-      - name: Archive unsigned Release for iPhone
-        run: |
-          xcodebuild archive -project Scheduler.xcodeproj -scheme Scheduler \
-            -configuration Release -destination 'generic/platform=iOS' \
-            -derivedDataPath build/device -archivePath build/Scheduler-unsigned.xcarchive \
-            CODE_SIGNING_ALLOWED=NO
       - name: Package build products
         run: |
           ditto -c -k --keepParent build/simulator/Build/Products/Debug-iphonesimulator/Scheduler.app build/Scheduler-simulator.zip

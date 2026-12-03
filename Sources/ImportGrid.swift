@@ -141,6 +141,27 @@ struct ImportRaster {
             minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
         } }
         guard maxX > minX, maxY - minY >= 2 else { return nil }
+        // The black tip of a red spreadsheet comment sometimes survives the color filter.
+        // Remove it only when a gap separates a small upper-right speck from the glyph.
+        if maxY - minY > 5 {
+            var firstBlank: Int?, pixelsBeforeGap = 0, cornerOnly = true
+            for y in minY...maxY {
+                let pixels = (l..<r).filter { light[y * width + $0] <= cutoff }
+                if pixels.isEmpty { if firstBlank == nil { firstBlank = y }; continue }
+                if let gap = firstBlank {
+                    if y - gap >= 2, gap - minY <= (b - t) * 23 / 100, cornerOnly,
+                       pixelsBeforeGap <= max(3, n / 90) {
+                        minY = y; minX = r; maxX = l - 1
+                        for yy in minY...maxY { for x in l..<r where light[yy * width + x] <= cutoff {
+                            minX = min(minX, x); maxX = max(maxX, x)
+                        } }
+                    }
+                    break
+                }
+                pixelsBeforeGap += pixels.count
+                if let first = pixels.first, first < l + (r - l) * 76 / 100 { cornerOnly = false }
+            }
+        }
         let w = maxX - minX + 1, h = maxY - minY + 1
         var bits = [Bool](); bits.reserveCapacity(w * h)
         for y in minY...maxY { for x in minX...maxX { bits.append(light[y * width + x] <= cutoff) } }
@@ -149,11 +170,32 @@ struct ImportRaster {
 }
 
 struct ImportGlyph {
-    let ratio: Double
-    let norm: [Double]
+    private struct Signature {
+        let ratio: Double
+        let norm: [Double]
+        func distance(_ other: Self) -> Double {
+            var sum = 0.0
+            for i in norm.indices { let d = norm[i] - other.norm[i]; sum += d * d }
+            return sum / Double(norm.count) + 0.055 * abs(log(ratio / other.ratio))
+        }
+    }
+    private let signatures: [Signature]
 
     init(_ w: Int, _ h: Int, _ bits: [Bool]) {
-        ratio = Double(w) / Double(h)
+        var result = [Self.signature(w, h, bits)]
+        // At low resolution, thresholding can remove one lightly inked edge row.
+        if h > 5 {
+            if bits.prefix(w).filter({ $0 }).count <= max(3, w / 5) {
+                result.append(Self.signature(w, h - 1, Array(bits.dropFirst(w))))
+            }
+            if bits.suffix(w).filter({ $0 }).count <= max(3, w / 5) {
+                result.append(Self.signature(w, h - 1, Array(bits.dropLast(w))))
+            }
+        }
+        signatures = result
+    }
+
+    private static func signature(_ w: Int, _ h: Int, _ bits: [Bool]) -> Signature {
         let length = 20
         var sampled = [Double](repeating: 0, count: length * length)
         for y in 0..<length { for x in 0..<length {
@@ -172,13 +214,7 @@ struct ImportGlyph {
             let vertical = sampled[max(0, y - 1) * length + x] + sampled[min(length - 1, y + 1) * length + x]
             smooth[i] = (4 * sampled[i] + horizontal + vertical) / 8
         } }
-        norm = smooth
-    }
-
-    func distance(_ other: Self) -> Double {
-        var sum = 0.0
-        for i in norm.indices { let d = norm[i] - other.norm[i]; sum += d * d }
-        return sum / Double(norm.count) + 0.055 * abs(log(ratio / other.ratio))
+        return Signature(ratio: Double(w) / Double(h), norm: smooth)
     }
 
     init?(_ encoded: String, _ width: Int, _ height: Int) {
@@ -189,7 +225,11 @@ struct ImportGlyph {
     }
 
     func best(in references: [(String, ImportGlyph)]) -> String? {
-        let sorted = references.map { ($0.0, distance($0.1)) }.sorted { $0.1 < $1.1 }
+        let sorted = references.map { (label, reference) -> (String, Double) in
+            var distance = Double.infinity
+            for a in signatures { for b in reference.signatures { distance = min(distance, a.distance(b)) } }
+            return (label, distance)
+        }.sorted { $0.1 < $1.1 }
         guard let best = sorted.first else { return nil }
         let margin = (sorted.dropFirst().first { $0.0 != best.0 }?.1 ?? 1) - best.1
         return best.1 < 0.029 || (best.1 < 0.058 && margin > 0.029) || (best.1 < 0.10 && margin > 0.085) ? best.0 : nil
