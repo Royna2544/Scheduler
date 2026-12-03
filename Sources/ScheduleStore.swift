@@ -1,0 +1,71 @@
+import Combine
+import Foundation
+
+final class ScheduleStore: ObservableObject {
+    @Published private(set) var rosters: [String: Roster]
+    @Published private(set) var profile: Profile
+    @Published private(set) var errorMessage: String?
+
+    private let defaults: UserDefaults
+    private static let profileKey = "scheduler.v1.profile"
+    private static let rosterPrefix = "scheduler.v1.roster."
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        let decoder = JSONDecoder()
+        var restored: [String: Roster] = [:]
+        for (key, value) in defaults.dictionaryRepresentation() where key.hasPrefix(Self.rosterPrefix) {
+            if let bytes = value as? Data, let roster = try? decoder.decode(Roster.self, from: bytes),
+               roster.validationError == nil, key == Self.rosterPrefix + roster.key {
+                restored[roster.key] = roster
+            }
+        }
+        rosters = restored
+        let saved = defaults.data(forKey: Self.profileKey).flatMap { try? decoder.decode(Profile.self, from: $0) }
+        profile = saved.flatMap { Self.validTimes($0) ? $0 : nil } ?? Profile()
+    }
+
+    private static func validTimes(_ profile: Profile) -> Bool {
+        profile.dayStart >= 0 && profile.dayStart < profile.nightStart && profile.nightStart < 1440
+    }
+
+    @discardableResult
+    func save(_ value: Roster) -> Bool {
+        if let validationError = value.validationError {
+            errorMessage = validationError
+            return false
+        }
+        var roster = value
+        for index in roster.people.indices {
+            roster.people[index].name = roster.people[index].name.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        do {
+            defaults.set(try JSONEncoder().encode(roster), forKey: Self.rosterPrefix + roster.key)
+            rosters[roster.key] = roster
+            errorMessage = nil
+            return true
+        } catch {
+            errorMessage = "근무표를 저장할 수 없어요."
+            return false
+        }
+    }
+
+    @discardableResult
+    func save(_ value: Profile) -> Bool {
+        guard Self.validTimes(value) else {
+            errorMessage = "주간 시작이 야간 시작보다 빨라야 해요."
+            return false
+        }
+        var revised = value
+        revised.myName = revised.myName.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            defaults.set(try JSONEncoder().encode(revised), forKey: Self.profileKey)
+            profile = revised
+            errorMessage = nil
+            return true
+        } catch {
+            errorMessage = "설정을 저장할 수 없어요."
+            return false
+        }
+    }
+}

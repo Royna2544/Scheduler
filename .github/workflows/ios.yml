@@ -1,0 +1,75 @@
+name: iOS
+
+on:
+  push:
+    branches: [ios]
+  pull_request:
+    branches: [ios]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+      - name: Select an available iPhone simulator
+        id: simulator
+        run: |
+          xcodebuild -version
+          xcodebuild -project Scheduler.xcodeproj -scheme Scheduler -showdestinations > "$RUNNER_TEMP/destinations.txt"
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          destinations = Path(os.environ["RUNNER_TEMP"], "destinations.txt").read_text()
+          # xcodebuild only lists runtimes usable with the currently selected Xcode here.
+          available = destinations.split("Ineligible destinations")[0]
+          for line in available.splitlines():
+              if "platform:iOS Simulator" in line and re.search(r"name:iPhone(?:\s|,|})", line):
+                  device = re.search(r"\bid:\s*([A-Fa-f0-9-]{36})\b", line)
+                  if device:
+                      with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                          print(f"id={device[1]}", file=output)
+                      print(line.strip())
+                      break
+          else:
+              raise SystemExit(f"No compatible iPhone simulator:\n{destinations}")
+          PY
+      - name: Build and test on iPhone Simulator
+        env:
+          SIMULATOR_ID: ${{ steps.simulator.outputs.id }}
+        run: |
+          mkdir -p build
+          xcodebuild test -project Scheduler.xcodeproj -scheme Scheduler \
+            -configuration Debug -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -parallel-testing-enabled NO -derivedDataPath build/simulator \
+            -resultBundlePath build/SchedulerTests.xcresult
+      - name: Archive unsigned Release for iPhone
+        run: |
+          xcodebuild archive -project Scheduler.xcodeproj -scheme Scheduler \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath build/device -archivePath build/Scheduler-unsigned.xcarchive \
+            CODE_SIGNING_ALLOWED=NO
+      - name: Package build products
+        run: |
+          ditto -c -k --keepParent build/simulator/Build/Products/Debug-iphonesimulator/Scheduler.app build/Scheduler-simulator.zip
+          ditto -c -k --keepParent build/Scheduler-unsigned.xcarchive build/Scheduler-unsigned-device.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Scheduler-iOS-simulator
+          path: build/Scheduler-simulator.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Scheduler-iOS-unsigned-device
+          path: build/Scheduler-unsigned-device.zip
+          if-no-files-found: error
+      - name: Save test report
+        if: ${{ !cancelled() && hashFiles('build/SchedulerTests.xcresult/Info.plist') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: Scheduler-iOS-tests
+          path: build/SchedulerTests.xcresult

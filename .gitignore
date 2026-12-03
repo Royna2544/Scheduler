@@ -1,6 +1,6 @@
-.gradle/
-.kotlin/
-.idea/
-**/build/
-local.properties
-*.iml
+.DS_Store
+DerivedData/
+build/
+xcuserdata/
+*.xcuserstate
+*.xcresult
