@@ -11,6 +11,22 @@ const map = L.map("map", {
   maxBounds: [[-85.0511, -180], [85.0511, 180]],
   maxBoundsViscosity: 1,
 }).setView(hasSelection ? [latitude, longitude] : [36.4, 127.8], hasSelection ? 15 : 6);
+
+// A dialog WebView can finish loading before Compose gives it a viewport.
+function refreshMapSize() {
+  const element = map.getContainer();
+  const size = map.getSize();
+  if (size.x !== element.clientWidth || size.y !== element.clientHeight) map.invalidateSize();
+}
+window.setMapViewport = (nativeWidth, nativeHeight) => {
+  const cssWidth = document.documentElement.clientWidth || nativeWidth / window.devicePixelRatio;
+  map.getContainer().style.setProperty("--map-height", (nativeHeight * cssWidth / nativeWidth) + "px");
+  refreshMapSize();
+};
+if (window.ResizeObserver) {
+  new ResizeObserver(refreshMapSize).observe(map.getContainer());
+}
+
 map.attributionControl.setPrefix(false);
 map.zoomControl.getContainer().querySelector(".leaflet-control-zoom-in").setAttribute("aria-label", "확대");
 map.zoomControl.getContainer().querySelector(".leaflet-control-zoom-out").setAttribute("aria-label", "축소");

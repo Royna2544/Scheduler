@@ -7,8 +7,9 @@
   <title>근무지 선택</title>
   <link rel="stylesheet" href="leaflet.css">
   <style>
-    html, body, #map { margin: 0; height: 100%; }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; }
     body { font: 14px sans-serif; }
+    #map { position: fixed; inset: 0; width: 100%; height: var(--map-height, 100vh); }
     #tile-error { position: absolute; top: 10px; right: 10px; left: 55px; z-index: 1000;
       padding: 5px 8px; border-radius: 6px; background: white; color: #202b28; }
     #tile-error button { margin-left: 4px; }

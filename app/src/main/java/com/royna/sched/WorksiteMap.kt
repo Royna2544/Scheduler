@@ -3,6 +3,7 @@ package com.royna.sched
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
+import android.view.ViewGroup
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -25,6 +26,12 @@ private val mapAssets = mapOf(
     "index.html" to "text/html", "picker.js" to "application/javascript",
     "leaflet.js" to "application/javascript", "leaflet.css" to "text/css",
 )
+
+private fun WebView.updateMapViewport() {
+    if (width > 0 && height > 0) {
+        evaluateJavascript("window.setMapViewport && window.setMapViewport($width, $height)", null)
+    }
+}
 
 internal fun Worksite.coordinates(): String =
     String.format(Locale.KOREA, "위도 %.4f · 경도 %.4f", latitude, longitude)
@@ -70,12 +77,20 @@ private fun WorksiteMap(initial: Worksite?, modifier: Modifier, onPoint: (Worksi
     val onPointSelected by rememberUpdatedState(onPoint)
     AndroidView(modifier = modifier, factory = { context ->
         WebView(context).apply {
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             settings.javaScriptEnabled = true
             settings.allowFileAccess = false
             settings.allowContentAccess = false
             settings.setGeolocationEnabled(false)
             settings.userAgentString = settings.userAgentString + " Scheduler/com.royna.sched"
+            addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+                if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) updateMapViewport()
+            }
             webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, url: String) {
+                    view.updateMapViewport()
+                }
+
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                     val uri = request.url
                     if (uri.scheme == "https" && uri.host == "tile.openstreetmap.org") return null
