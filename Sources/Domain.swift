@@ -56,6 +56,12 @@ struct Profile: Codable, Equatable {
     var nightAlarmMinutes: Int?
     var calendarID: String?
     var titleTemplate = "[아성전자] {근무}근무"
+    var weatherLocation: WeatherLocation?
+}
+
+struct WeatherLocation: Codable, Hashable {
+    let latitude: Double
+    let longitude: Double
 }
 
 enum Shift: String, Codable, CaseIterable, Hashable {
@@ -135,6 +141,15 @@ enum ScheduleDomain {
             slot = adjacent(slot, by: 1)
         }
         return nil
+    }
+
+    static func commuteTimes(rosters: [String: Roster], profile: Profile, at now: Date) -> CommuteTimes {
+        let next = nextPersonalSlot(rosters: rosters, profile: profile, at: now)
+        let active = activeSlot(at: now, profile: profile)
+        let working = !profile.myName.isEmpty && myMark(active.date, rosters, profile) == active.shift.mark
+        let ending = working ? active : next
+        return CommuteTimes(nextStart: next.map { start(of: $0, profile: profile) },
+                            end: ending.map { end(of: $0, profile: profile) })
     }
 
     static func personalLabel(rosters: [String: Roster], profile: Profile, at now: Date) -> String {

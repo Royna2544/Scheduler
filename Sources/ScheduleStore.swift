@@ -9,6 +9,7 @@ final class ScheduleStore: ObservableObject {
     private let defaults: UserDefaults
     private static let profileKey = "scheduler.v1.profile"
     private static let rosterPrefix = "scheduler.v1.roster."
+    private static let forecastKey = "scheduler.v1.forecast"
 
     convenience init() {
         #if DEBUG && targetEnvironment(simulator)
@@ -43,6 +44,19 @@ final class ScheduleStore: ObservableObject {
         profile.dayStart >= 0 && profile.dayStart < profile.nightStart && profile.nightStart < 1440
     }
 
+    func cachedForecast(for location: WeatherLocation) -> CachedForecast? {
+        guard let data = defaults.data(forKey: Self.forecastKey),
+              let forecast = try? JSONDecoder().decode(CachedForecast.self, from: data),
+              forecast.location == location else { return nil }
+        return forecast
+    }
+
+    func remember(_ forecast: CachedForecast) {
+        guard forecast.location == profile.weatherLocation,
+              let data = try? JSONEncoder().encode(forecast) else { return }
+        defaults.set(data, forKey: Self.forecastKey)
+    }
+
     @discardableResult
     func save(_ value: Roster) -> Bool {
         if let validationError = value.validationError {
@@ -74,6 +88,7 @@ final class ScheduleStore: ObservableObject {
         revised.myName = revised.myName.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             defaults.set(try JSONEncoder().encode(revised), forKey: Self.profileKey)
+            if revised.weatherLocation != profile.weatherLocation { defaults.removeObject(forKey: Self.forecastKey) }
             profile = revised
             errorMessage = nil
             return true

@@ -40,6 +40,7 @@ struct SettingsView: View {
     @State private var notificationAccess: UNAuthorizationStatus = .notDetermined
     @State private var permissionMessage = ""
     @State private var editAlias: StaffRow?
+    @State private var editingWorksite = false
 
     init(store: ScheduleStore) {
         self.store = store
@@ -153,6 +154,20 @@ struct SettingsView: View {
                         Text("저장하면 앱이 등록한 근무 일정이 캘린더에서 삭제돼요.").font(.footnote)
                     }
                 }
+                Section {
+                    Button {
+                        editingWorksite = true
+                    } label: {
+                        LabeledContent("근무지", value: profile.weatherLocation?.coordinateLabel ?? "지도에서 선택")
+                    }
+                    if profile.weatherLocation != nil {
+                        Button("근무지 선택 해제", role: .destructive) { profile.weatherLocation = nil }
+                    }
+                } header: {
+                    Text("날씨")
+                } footer: {
+                    Text("선택한 근무지의 출퇴근 시간대 예보를 메인 화면에 표시해요.")
+                }
             }
             .navigationTitle("설정")
             .toolbar {
@@ -162,6 +177,12 @@ struct SettingsView: View {
                 }
             }
             .task(id: phase) { if phase == .active { await loadAccess() } }
+            .sheet(isPresented: $editingWorksite) {
+                WorksitePicker(initial: profile.weatherLocation) { location in
+                    profile.weatherLocation = location
+                    editingWorksite = false
+                }
+            }
             .alert("설정", isPresented: Binding(get: { !permissionMessage.isEmpty }, set: { if !$0 { permissionMessage = "" } })) {
                 Button("확인", role: .cancel) { permissionMessage = "" }
             } message: { Text(permissionMessage) }

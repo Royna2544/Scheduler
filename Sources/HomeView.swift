@@ -90,6 +90,13 @@ struct HomeView: View {
                     Button("오늘", action: goToToday)
                 }
                 HomePersonalCard(store: store, now: now, action: store.rosters.isEmpty ? onImport : onSettings)
+                if tab == .work, let location = store.profile.weatherLocation {
+                    let times = ScheduleDomain.commuteTimes(rosters: store.rosters, profile: store.profile, at: now)
+                    if times.nextStart != nil || times.end != nil {
+                        CommuteWeatherView(store: store, location: location, times: times, now: now)
+                            .id(location)
+                    }
+                }
                 Picker("근무 시간대", selection: Binding(
                     get: { selection.shift },
                     set: { select(Slot(date: selection.date, shift: $0)) }
