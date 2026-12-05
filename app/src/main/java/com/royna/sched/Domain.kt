@@ -64,8 +64,15 @@ data class Prefs(
     val nightAlarmMinutes: Int? = null,
     val calendarId: Long? = null,
     val titleTemplate: String = "[아성전자] {근무}근무",
-    val titles: Map<String, String> = emptyMap()
+    val titles: Map<String, String> = emptyMap(),
+    val worksite: Worksite? = null
 )
+
+data class Worksite(val latitude: Double, val longitude: Double) {
+    init {
+        require(latitude in -90.0..90.0 && longitude in -180.0..180.0)
+    }
+}
 
 data class Slot(val date: LocalDate, val shift: Shift) {
     fun next() = if (shift == Shift.DAY) Slot(date, Shift.NIGHT) else Slot(date.plusDays(1), Shift.DAY)
@@ -94,6 +101,22 @@ private fun nextPersonalSlot(rosters: Map<YearMonth, Roster>, p: Prefs, now: Loc
         if (mark.isBlank() || mark == "?") return null
         if (mark == slot.shift.mark) return slot
         slot = slot.next()
+    }
+}
+
+data class Commute(val label: String, val time: LocalDateTime)
+
+fun commuteTimes(rosters: Map<YearMonth, Roster>, prefs: Prefs, now: LocalDateTime): List<Commute> {
+    if (prefs.myName.isBlank()) return emptyList()
+    val current = activeSlot(now, prefs)
+    val working = rosters.myMark(current.date, prefs.myName) == current.shift.mark
+    val next = nextPersonalSlot(rosters, prefs, now)
+    return buildList {
+        if (working) add(Commute("퇴근", current.end(prefs)))
+        if (next != null) {
+            add(Commute("다음 출근", next.start(prefs)))
+            if (!working) add(Commute("퇴근", next.end(prefs)))
+        }
     }
 }
 

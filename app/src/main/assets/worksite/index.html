@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src https://tile.openstreetmap.org data:; base-uri 'none'; form-action 'none'">
+  <title>근무지 선택</title>
+  <link rel="stylesheet" href="leaflet.css">
+  <style>
+    html, body, #map { margin: 0; height: 100%; }
+    body { font: 14px sans-serif; }
+    #tile-error { position: absolute; top: 10px; right: 10px; left: 55px; z-index: 1000;
+      padding: 5px 8px; border-radius: 6px; background: white; color: #202b28; }
+    #tile-error button { margin-left: 4px; }
+    .center-button { border: 0; padding: 8px; background: white; color: #202b28; font-size: 13px; }
+    .leaflet-control-attribution { font-size: 11px; }
+  </style>
+</head>
+<body>
+  <main id="map" aria-label="근무지 지도"></main>
+  <div id="tile-error" role="status" hidden>지도 일부를 불러오지 못했어요. <button type="button">다시 시도</button></div>
+  <script src="leaflet.js"></script>
+  <script src="picker.js"></script>
+</body>
+</html>

@@ -21,10 +21,16 @@ class Store(context: Context) {
         titles = db.getString("staffTitles", null)?.let { encoded ->
             val entries = JSONObject(encoded)
             entries.keys().asSequence().associateWith { name -> entries.getString(name) }
-        }.orEmpty()
+        }.orEmpty(),
+        worksite = db.getString("worksite", null)?.let { value ->
+            runCatching {
+                val coordinates = JSONArray(value)
+                Worksite(coordinates.getDouble(0), coordinates.getDouble(1))
+            }.getOrNull()
+        }
     )
 
-    fun savePrefs(p: Prefs) {
+    fun savePrefs(p: Prefs) = synchronized(db) {
         require(p.dayStart < p.nightStart) { "주간 시작이 야간 시작보다 빨라야 해요." }
         db.edit().apply {
             putString("myName", p.myName.trim())
@@ -35,7 +41,22 @@ class Store(context: Context) {
             if (p.calendarId == null) remove("calendarId") else putLong("calendarId", p.calendarId)
             putString("titleTemplate", p.titleTemplate)
             putString("staffTitles", JSONObject(p.titles).toString())
+            val encoded = p.worksite?.encoded()
+            if (encoded != db.getString("worksite", null)) {
+                remove("hourlyForecast")
+                putString("worksite", encoded)
+            }
         }.apply()
+    }
+
+    private fun Worksite.encoded() = JSONArray().put(latitude).put(longitude).toString()
+
+    internal fun readWeather(site: Worksite): String? = synchronized(db) {
+        if (site.encoded() == db.getString("worksite", null)) db.getString("hourlyForecast", null) else null
+    }
+
+    internal fun saveWeather(site: Worksite, encoded: String) = synchronized(db) {
+        if (site.encoded() == db.getString("worksite", null)) db.edit().putString("hourlyForecast", encoded).apply()
     }
 
     fun saveRoster(roster: Roster) {

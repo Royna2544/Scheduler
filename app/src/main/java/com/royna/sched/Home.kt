@@ -220,6 +220,7 @@ fun HomeScreen(
                             null, Modifier.padding(start = 8.dp).size(29.dp), shiftInk(personalShift))
                     }
                 }
+                CommuteWeather(commuteTimes(rosters, prefs, now), prefs.worksite, now, onSettings)
                 ShiftSelector(selected.shift, { goTo(Slot(selected.date, it), true) },
                     Modifier.align(Alignment.CenterHorizontally).padding(horizontal = 28.dp, vertical = 15.dp)
                         .widthIn(max = 380.dp).fillMaxWidth())

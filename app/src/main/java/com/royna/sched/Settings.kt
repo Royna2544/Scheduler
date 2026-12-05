@@ -40,6 +40,9 @@ fun SettingsScreen(prefs: Prefs, rosters: Map<YearMonth, Roster>, onSave: (Prefs
     var calendar by rememberSaveable { mutableStateOf(prefs.calendarId) }
     var template by rememberSaveable { mutableStateOf(prefs.titleTemplate) }
     var titles by rememberSaveable { mutableStateOf(HashMap(prefs.titles)) }
+    var latitude by rememberSaveable { mutableStateOf(prefs.worksite?.latitude) }
+    var longitude by rememberSaveable { mutableStateOf(prefs.worksite?.longitude) }
+    var pickWorksite by rememberSaveable { mutableStateOf(false) }
     var editingMyName by rememberSaveable { mutableStateOf(false) }
     var pickName by remember { mutableStateOf(false) }
     var pickCalendar by remember { mutableStateOf(false) }
@@ -85,7 +88,7 @@ fun SettingsScreen(prefs: Prefs, rosters: Map<YearMonth, Roster>, onSave: (Prefs
     }
     val draft = prefs.copy(myName = name, dayStart = timeFromMinute(dayTime), nightStart = timeFromMinute(nightTime),
         dayAlarmMinutes = dayAlarm, nightAlarmMinutes = nightAlarm, calendarId = calendar, titleTemplate = template,
-        titles = titles)
+        titles = titles, worksite = latitude?.let { lat -> longitude?.let { lon -> Worksite(lat, lon) } })
     val initial = remember(prefs) {
         prefs.copy(dayStart = prefs.dayStart.withSecond(0).withNano(0), nightStart = prefs.nightStart.withSecond(0).withNano(0))
     }
@@ -135,6 +138,16 @@ fun SettingsScreen(prefs: Prefs, rosters: Map<YearMonth, Roster>, onSave: (Prefs
                 TimeSetting("야간 시작", nightTime) { nightTime = it }
                 if (!validTimes) Text("주간 시작은 야간 시작보다 빨라야 해요.", color = MaterialTheme.colorScheme.error)
             }
+            SettingsSection("근무지 날씨") {
+                Text(draft.worksite?.coordinates() ?: "출퇴근 예보를 볼 근무지를 선택해 주세요.",
+                    style = MaterialTheme.typography.bodyMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { pickWorksite = true }) { Text("지도에서 선택") }
+                    if (draft.worksite != null) TextButton(onClick = { latitude = null; longitude = null }) {
+                        Text("위치 해제")
+                    }
+                }
+            }
             SettingsSection("출근 알림") {
                 AlarmSetting("주간", dayAlarm) { dayAlarm = it }
                 AlarmSetting("야간", nightAlarm) { nightAlarm = it }
@@ -182,6 +195,12 @@ fun SettingsScreen(prefs: Prefs, rosters: Map<YearMonth, Roster>, onSave: (Prefs
             Spacer(Modifier.height(12.dp))
         }
     }
+    if (pickWorksite) WorksiteMapDialog(initial = draft.worksite, onDismiss = { pickWorksite = false },
+        onSelect = { selected ->
+            latitude = selected.latitude
+            longitude = selected.longitude
+            pickWorksite = false
+        })
     if (pickName) AlertDialog(onDismissRequest = { pickName = false }, title = { Text("내 이름 선택") }, text = {
         Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
             people.forEach { person ->
