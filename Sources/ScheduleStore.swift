@@ -17,8 +17,15 @@ final class ScheduleStore: ObservableObject {
         if let key = environment["SCHEDULER_UI_TEST_SESSION"], let session = UUID(uuidString: key),
            let suite = UserDefaults(suiteName: "com.royna.sched.uitests." + session.uuidString) {
             self.init(defaults: suite)
-            if rosters.isEmpty, let json = environment["SCHEDULER_UI_TEST_ROSTER"],
-               let roster = try? JSONDecoder().decode(Roster.self, from: Data(json.utf8)) { save(roster) }
+            if rosters.isEmpty, let json = environment["SCHEDULER_UI_TEST_ROSTER"] {
+                let data = Data(json.utf8)
+                let decoder = JSONDecoder()
+                if let months = try? decoder.decode([Roster].self, from: data) {
+                    for roster in months { save(roster) }
+                } else if let roster = try? decoder.decode(Roster.self, from: data) {
+                    save(roster)
+                }
+            }
             return
         }
         #endif

@@ -86,6 +86,13 @@ enum CommuteWeather {
     }
 
     static func fetch(for location: WeatherLocation) async throws -> CachedForecast {
+        #if DEBUG && targetEnvironment(simulator)
+        let environment = ProcessInfo.processInfo.environment
+        if let session = environment["SCHEDULER_UI_TEST_SESSION"], UUID(uuidString: session) != nil,
+           let json = environment["SCHEDULER_UI_TEST_FORECAST"] {
+            return try decode(Data(json.utf8), for: location)
+        }
+        #endif
         var parts = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
         parts.queryItems = [
             URLQueryItem(name: "latitude", value: String(location.latitude)),
@@ -102,6 +109,10 @@ enum CommuteWeather {
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw URLError(.badServerResponse)
         }
+        return try decode(data, for: location)
+    }
+
+    private static func decode(_ data: Data, for location: WeatherLocation) throws -> CachedForecast {
         struct Response: Decodable { let hourly: HourlyForecast }
         let hourly = try JSONDecoder().decode(Response.self, from: data).hourly
         guard !hourly.time.isEmpty else { throw URLError(.cannotParseResponse) }
