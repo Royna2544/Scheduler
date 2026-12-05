@@ -10,6 +10,13 @@ await mkdir(join(output, 'vendor'), { recursive: true });
 for (const entry of ['index.html', 'manifest.webmanifest', 'src', 'icons']) {
   await cp(join(root, entry), join(output, entry), { recursive: true });
 }
+const leaflet = join(root, 'node_modules', 'leaflet');
+const mapAssets = join(output, 'map');
+await mkdir(mapAssets);
+for (const entry of ['leaflet.js', 'leaflet.css', 'images']) {
+  await cp(join(leaflet, 'dist', entry), join(mapAssets, entry), { recursive: true });
+}
+await cp(join(leaflet, 'LICENSE'), join(mapAssets, 'LICENSE.txt'));
 const assets = {
   'tesseract.js/dist/tesseract.esm.min.js': 'tesseract.esm.min.js',
   'tesseract.js/dist/worker.min.js': 'worker.min.js',

@@ -50,6 +50,8 @@ const refresh = mountHome(document.querySelector('#app'), {
 
 function reload() { state = loadState(); refresh(); }
 window.addEventListener('storage', reload);
+window.addEventListener('online', reload);
+window.addEventListener('offline', reload);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) reload(); });
 function tick() {
   setTimeout(() => { if (!document.hidden) refresh(); tick(); }, 60_000 - Date.now() % 60_000);

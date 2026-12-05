@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  activeSlot, adjacent, buildICS, dayKey, defaultProfile, displayName, endOfSlot, loadState,
+  activeSlot, adjacent, buildICS, commuteTimes, dayKey, defaultProfile, displayName, endOfSlot, loadState,
   markLabel, monthKey, nextPersonalSlot, nextShiftDetail, personalLabel, personalStatus, rosterError, saveState
 } from '../src/domain.js';
 
@@ -42,6 +42,23 @@ test('an overnight shift remains active across New Year', () => {
   assert.equal(personalLabel(data, now), '내 근무 · 야간');
   assert.equal(personalStatus(data, now), '퇴근까지 6시간 30분');
   assert.equal(nextShiftDetail(data, now), '다음 근무: 1월 2일 (토) 주간 · 1일 남음');
+});
+
+test('commute forecasts distinguish the current end and next start across an overnight shift', () => {
+  const data = state(roster(2026, 12, { 30: '연차', 31: '★' }), roster(2027, 1, { 2: '○' }));
+  data.profile.dayStart = 8 * 60 + 15;
+  data.profile.nightStart = 18 * 60;
+  assert.deepEqual(commuteTimes(data, local(2026, 12, 30, 12)), {
+    start: local(2026, 12, 31, 18), end: local(2027, 1, 1, 8, 15)
+  });
+  assert.deepEqual(commuteTimes(data, local(2027, 1, 1, 1)), {
+    start: local(2027, 1, 2, 8, 15), end: local(2027, 1, 1, 8, 15)
+  });
+  assert.deepEqual(commuteTimes(data, local(2027, 1, 1, 8, 15)), {
+    start: local(2027, 1, 2, 8, 15), end: local(2027, 1, 2, 18)
+  });
+  delete data.rosters['2027-01'];
+  assert.deepEqual(commuteTimes(data, local(2027, 1, 1, 1)), { start: null, end: local(2027, 1, 1, 8, 15) });
 });
 
 test('a clock-change weekend still advances exactly one roster date', () => {
@@ -122,6 +139,13 @@ test('storage keeps old content on failed validation or writes and backs up malf
   assert.deepEqual(loadState(), existing);
   rejectWrites = false;
   const [key] = values.keys();
+  const legacy = structuredClone(existing);
+  delete legacy.profile.worksite;
+  values.set(key, JSON.stringify(legacy));
+  assert.deepEqual(loadState(), existing);
+  legacy.profile.worksite = { latitude: 99, longitude: 127 };
+  values.set(key, JSON.stringify(legacy));
+  assert.deepEqual(loadState(), existing);
   values.set(key, 'broken');
   assert.deepEqual(loadState().rosters, {});
   assert.equal(values.get(key), 'broken');

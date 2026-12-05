@@ -1,7 +1,8 @@
 import {
-  activeSlot, adjacent, dayKey, displayName, markLabel, markOn, monthKey,
+  activeSlot, adjacent, commuteTimes, dayKey, displayName, markLabel, markOn, monthKey,
   nextShiftDetail, personalLabel, personalStatus
 } from "./domain.js";
+import { createForecastClient, inForecastWindow, weatherAt, commuteTimeText } from './weather.js';
 
 const weekdays = ["일", "월", "화", "수", "목", "금", "토"];
 const shifts = { day: { label: "주간", mark: "○" }, night: { label: "야간", mark: "★" } };
@@ -123,6 +124,7 @@ export function mountHome(root, { getState, onImport, onSettings, onExport, onEd
   let month = monthStart(new Date());
   let signature = "";
   let oldRosters = null;
+  const forecast = createForecastClient();
 
   const mast = node("header", "mast");
   const bar = node("div", "mast-inner");
@@ -208,8 +210,25 @@ export function mountHome(root, { getState, onImport, onSettings, onExport, onEd
     const label = personalLabel(state, now);
     const status = personalStatus(state, now);
     const next = nextShiftDetail(state, now);
+    forecast.setSite(state.profile.worksite);
+    const times = tab === 'work' && state.profile.worksite ? commuteTimes(state, now) : {};
+    const trips = [['다음 출근', times.start], ['퇴근', times.end]].filter(([, time]) => time);
+    const offline = !navigator.onLine;
+    if (!offline && trips.some(([, time]) => inForecastWindow(time, now))) {
+      forecast.update()?.then(() => refresh());
+    }
+    const { hourly, stale, unavailable } = forecast.snapshot();
+    const weatherRows = trips.map(([name, time]) => {
+      let summary;
+      if (!inForecastWindow(time, now)) summary = '예보 제공 기간 밖';
+      else if (hourly) summary = weatherAt(hourly, time) ?? '이 시간대 예보 없음';
+      else if (offline || unavailable) summary = '예보를 불러올 수 없음';
+      else summary = '예보 불러오는 중…';
+      return [name, commuteTimeText(time, now), summary];
+    });
+    const savedWeather = Boolean(hourly && (stale || offline));
     const key = JSON.stringify([rosters, state.profile, tab, dayKey(slot.date), slot.shift, monthKey(month),
-      dayKey(now), label, status, next]);
+      dayKey(now), label, status, next, weatherRows, savedWeather]);
     if (key === signature) return;
     signature = key;
     const focus = document.activeElement?.dataset?.focusId;
@@ -218,7 +237,7 @@ export function mountHome(root, { getState, onImport, onSettings, onExport, onEd
     const previousMonth = previousStrip?.dataset.month;
     workTab.setAttribute("aria-current", tab === "work" ? "page" : "false");
     calendarTab.setAttribute("aria-current", tab === "calendar" ? "page" : "false");
-    main.replaceChildren(tab === "work" ? workPage(state, slot, now, label, status, next) : calendarPage(state, slot, now));
+    main.replaceChildren(tab === "work" ? workPage(state, slot, now, label, status, next, weatherRows, savedWeather) : calendarPage(state, slot, now));
     restoreFocus(focus);
     const strip = main.querySelector(".month-strip");
     if (strip) {
@@ -230,7 +249,7 @@ export function mountHome(root, { getState, onImport, onSettings, onExport, onEd
     }
   }
 
-  function workPage(state, slot, now, label, status, next) {
+  function workPage(state, slot, now, label, status, next, weatherRows, savedWeather) {
     const section = node("section", "work-page");
     const heading = node("div", "page-heading");
     const dateColumn = node("div");
@@ -268,6 +287,25 @@ export function mountHome(root, { getState, onImport, onSettings, onExport, onEd
     const motif = node("span", "hero-motif");
     motif.append(icon(personalShift === "day" ? "sun" : personalShift === "night" ? "moon" : "schedule"));
     card.append(cardCopy, motif);
+    if (weatherRows.length) {
+      const weather = node('section', 'commute-weather');
+      weather.setAttribute('aria-label', '근무지 출퇴근 예보');
+      for (const [name, when, summary] of weatherRows) {
+        const row = node('p', 'commute-weather-row');
+        row.append(node('strong', '', name), ' ', node('span', '', when), ' ', node('span', '', summary));
+        weather.append(row);
+      }
+      const credit = node('small', 'weather-credit');
+      if (savedWeather) credit.append('저장된 예보 · ');
+      const source = node('a', '', 'Open-Meteo');
+      source.setAttribute('aria-label', '날씨 데이터 제공 Open-Meteo');
+      source.href = 'https://open-meteo.com/';
+      source.target = '_blank';
+      source.rel = 'noopener noreferrer';
+      credit.append(source);
+      weather.append(credit);
+      card.append(weather);
+    }
     left.append(card);
 
     const rosterSection = node("section", "roster-section");

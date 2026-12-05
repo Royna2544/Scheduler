@@ -1,5 +1,6 @@
 import { defaultProfile, displayName, markLabel, monthKey, rosterError } from './domain.js';
 import { recognizePhoto } from './ocr.js';
+import { createWorksitePicker } from './worksite-map.js';
 import { personLocation, reading, validationIssues } from './ocr-diagnostics.js';
 
 const mounted = new WeakMap();
@@ -223,7 +224,11 @@ export function openSettings(dialog, state, onSaveProfile, onExport, onInstall) 
     try { onExport(); } catch (error) { view.error.textContent = error.message || '캘린더 파일을 만들지 못했어요.'; }
   });
   calendar.append(exportButton);
-  view.body.append(clock, calendar);
+  const worksite = createWorksitePicker(draft.worksite, value => {
+    draft.worksite = value;
+    view.updateDirty();
+  }, view.signal);
+  view.body.append(clock, worksite, calendar);
   if (onInstall && !window.matchMedia('(display-mode: standalone)').matches && !navigator.standalone) {
     const install = section('앱 설치');
     install.append(button('홈 화면에 설치', () => view.leave(() => { view.close(); onInstall(); })));
@@ -232,7 +237,7 @@ export function openSettings(dialog, state, onSaveProfile, onExport, onInstall) 
 
   function snapshot() {
     const sortedAliases = Object.keys(aliases).sort().map(key => [key, aliases[key]]);
-    return JSON.stringify([name.value.trim(), day.value, night.value, title.value.trim(), sortedAliases]);
+    return JSON.stringify([name.value.trim(), day.value, night.value, title.value.trim(), sortedAliases, draft.worksite]);
   }
   let savedSnapshot = snapshot();
   view.isDirty = () => snapshot() !== savedSnapshot;

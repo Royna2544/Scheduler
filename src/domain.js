@@ -6,7 +6,7 @@ const weekdays = ['일', '월', '화', '수', '목', '금', '토'];
 const markLabels = new Map([['○', '주간'], ['★', '야간'], ['비', '비번'], ['휴', '휴무'], ['?', '미확인']]);
 
 export function defaultProfile() {
-  return { myName: '', aliases: {}, dayStart: 510, nightStart: 1050, titleTemplate: '[아성전자] {근무}근무' };
+  return { myName: '', aliases: {}, dayStart: 510, nightStart: 1050, titleTemplate: '[아성전자] {근무}근무', worksite: null };
 }
 
 function localDate(year, month, day) {
@@ -86,6 +86,17 @@ export function nextPersonalSlot(state, now = new Date()) {
     if (mark === shiftMarks[slot.shift]) return slot;
     slot = adjacent(slot, 1);
   }
+}
+
+export function commuteTimes(state, now = new Date()) {
+  const active = activeSlot(now, state.profile);
+  const next = nextPersonalSlot(state, now);
+  const working = myMark(state, active.date) === shiftMarks[active.shift];
+  const departing = working ? active : next;
+  return {
+    start: next ? startOfSlot(next, state.profile) : null,
+    end: departing ? endOfSlot(departing, state.profile) : null
+  };
 }
 
 function remaining(from, until) {
@@ -184,7 +195,11 @@ function stateError(state) {
 function decode(raw) {
   try {
     const state = JSON.parse(raw);
-    return stateError(state) ? null : state;
+    if (stateError(state)) return null;
+    const site = state.profile.worksite;
+    if (!site || !Number.isFinite(site.latitude) || Math.abs(site.latitude) > 90 ||
+        !Number.isFinite(site.longitude) || Math.abs(site.longitude) > 180) state.profile.worksite = null;
+    return state;
   } catch {
     return null;
   }

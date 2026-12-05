@@ -1,3 +1,11 @@
+@import url('../map/leaflet.css');
+
+#panel .worksite-picker summary { color: var(--primary); font-weight: 650; }
+#panel .worksite-map { height: clamp(14rem, 43vh, 22rem); border-radius: .75rem; }
+#panel .worksite-picker .map-hint { margin-block: .25rem .6rem; }
+#panel .worksite-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .65rem; }
+#panel .worksite-picker .map-status { margin-top: .5rem; }
+#panel .worksite-picker > .button { justify-self: start; }
 #panel .panel-section { display: grid; gap: .75rem; margin-block: .25rem 1.25rem; }
 #panel .panel-section h3 { margin: .25rem 0 0; }
 #panel .clock-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }

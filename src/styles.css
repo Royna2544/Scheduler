@@ -83,6 +83,13 @@ button, input, select, textarea { touch-action: manipulation; }
 .tone-night { --tone-bg: var(--night-bg); --tone-rim: var(--night-rim); --tone-ink: var(--night-ink); }
 .personal-card { min-height: 166px; padding: 25px 26px; background: var(--tone-bg); border: 1px solid var(--tone-rim); border-radius: 23px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .personal-copy { min-width: 0; }
+.personal-card:has(.commute-weather) { display: grid; grid-template-columns: minmax(0,1fr) auto; }
+.commute-weather { grid-column: 1 / -1; margin-top: 3px; padding-top: 10px; border-top: 1px solid var(--tone-rim); }
+.commute-weather-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 1px 8px; padding: 2px 0; font-size: 13px; color: var(--secondary); }
+.commute-weather-row strong { min-width: 4.2em; font-weight: 700; color: var(--tone-ink); }
+.commute-weather-row span { white-space: nowrap; }
+.weather-credit { display: block; margin-top: 4px; font-size: 11px; color: var(--muted); }
+.weather-credit a { color: inherit; text-underline-offset: 2px; }
 .personal-label { display: flex; align-items: center; gap: 7px; color: var(--tone-ink); font-size: 13px; font-weight: 720; }
 .personal-label .ui-icon { width: 17px; height: 17px; }
 .personal-status { margin-top: 6px; font-size: clamp(23px, 2.6vw, 32px); font-weight: 750; letter-spacing: -.055em; line-height: 1.35; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
