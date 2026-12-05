@@ -4,14 +4,16 @@ final class CommuteWeatherUITests: XCTestCase {
     @MainActor
     func testSelectingWorksiteShowsOvernightForecastOnlyOnHome() throws {
         continueAfterFailure = false
-        let calendar = Calendar(identifier: .gregorian)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .autoupdatingCurrent
         let today = calendar.startOfDay(for: Date())
         let night = try XCTUnwrap(calendar.date(byAdding: .day, value: 1, to: today))
         let morning = try XCTUnwrap(calendar.date(byAdding: .day, value: 1, to: night))
-        let startHour = try XCTUnwrap(calendar.date(bySettingHour: 18, minute: 0, second: 0, of: night))
-        let endHour = try XCTUnwrap(calendar.date(bySettingHour: 9, minute: 0, second: 0, of: morning))
+        let shiftStart = try XCTUnwrap(calendar.date(bySettingHour: 17, minute: 30, second: 0, of: night))
+        let finish = try XCTUnwrap(calendar.date(bySettingHour: 8, minute: 30, second: 0, of: morning))
+        let reportHours = [shiftStart, finish].map { Int(ceil($0.timeIntervalSince1970 / 3600)) * 3600 }
         let hourly: [String: Any] = [
-            "time": [Int(startHour.timeIntervalSince1970), Int(endHour.timeIntervalSince1970)],
+            "time": reportHours,
             "weather_code": [61, 0], "temperature_2m": [12, 6], "precipitation_probability": [85, 0]
         ]
         let app = XCUIApplication()
@@ -21,11 +23,23 @@ final class CommuteWeatherUITests: XCTestCase {
         app.launch()
 
         app.buttons["설정"].tap()
-        app.buttons["근무표 명단에서 선택"].tap()
-        app.buttons["StaffA"].tap()
-        let chooseLocation = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "근무지")).firstMatch
-        for _ in 0..<6 where !chooseLocation.isHittable { app.swipeUp() }
-        XCTAssertTrue(chooseLocation.isHittable)
+        let ownName = app.textFields["내 이름"]
+        XCTAssertTrue(ownName.waitForExistence(timeout: 5))
+        ownName.tap()
+        ownName.typeText("StaffA")
+        XCTAssertEqual(ownName.value as? String, "StaffA")
+        let settings = app.navigationBars["설정"]
+        settings.buttons["저장"].tap()
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: settings)
+        XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 10), .completed)
+        app.buttons["설정"].tap()
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        let chooseLocation = app.buttons["worksite-picker"]
+        for _ in 0..<6 {
+            if chooseLocation.exists && chooseLocation.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(chooseLocation.exists && chooseLocation.isHittable)
         chooseLocation.tap()
         let apply = app.navigationBars["근무지 선택"].buttons["적용"]
         XCTAssertTrue(apply.waitForExistence(timeout: 5))
@@ -33,7 +47,6 @@ final class CommuteWeatherUITests: XCTestCase {
         app.buttons["지도 중심을 근무지로 선택"].tap()
         XCTAssertTrue(apply.isEnabled)
         apply.tap()
-        let settings = app.navigationBars["설정"]
         XCTAssertTrue(settings.buttons["저장"].waitForExistence(timeout: 5))
         settings.buttons["저장"].tap()
 

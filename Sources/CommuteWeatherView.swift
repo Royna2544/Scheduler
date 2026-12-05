@@ -41,22 +41,25 @@ struct CommuteWeatherView: View {
     }
 
     private func row(_ label: String, date: Date) -> some View {
-        ViewThatFits(in: .horizontal) {
+        let time = CommuteTimes.label(for: date, relativeTo: now)
+        let weather = summary(at: date)
+        return ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
                 Text(label).bold()
-                Text(CommuteTimes.label(for: date, relativeTo: now))
-                Text(summary(at: date)).foregroundStyle(.secondary)
+                Text(time)
+                Text(weather).foregroundStyle(.secondary)
             }
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
                     Text(label).bold()
-                    Text(CommuteTimes.label(for: date, relativeTo: now))
+                    Text(time)
                 }
-                Text(summary(at: date)).foregroundStyle(.secondary)
+                Text(weather).foregroundStyle(.secondary)
             }
         }
         .font(.subheadline)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: "\(label), \(time), \(weather)"))
     }
 
     private func summary(at date: Date) -> String {

@@ -160,6 +160,7 @@ struct SettingsView: View {
                     } label: {
                         LabeledContent("근무지", value: profile.weatherLocation?.coordinateLabel ?? "지도에서 선택")
                     }
+                    .accessibilityIdentifier("worksite-picker")
                     if profile.weatherLocation != nil {
                         Button("근무지 선택 해제", role: .destructive) { profile.weatherLocation = nil }
                     }
