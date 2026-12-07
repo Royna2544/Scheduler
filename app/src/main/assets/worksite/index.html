@@ -15,6 +15,17 @@
     #tile-error button { margin-left: 4px; }
     .center-button { border: 0; padding: 8px; background: white; color: #202b28; font-size: 13px; }
     .leaflet-control-attribution { font-size: 11px; }
+    @media (prefers-color-scheme: dark) {
+      :root { color-scheme: dark; }
+      #map { background: #1d1b20; }
+      #tile-error, .center-button, .leaflet-bar a, .leaflet-control-attribution {
+        background: #29272c; color: #e6e1e5;
+      }
+      .leaflet-bar a { border-bottom-color: #49454f; }
+      .leaflet-bar a:hover, .leaflet-bar a:focus { background: #49454f; }
+      .leaflet-bar a.leaflet-disabled { background: #29272c; color: #aaa4ae; }
+      .leaflet-control-attribution a { color: #cac3fb; }
+    }
   </style>
 </head>
 <body>

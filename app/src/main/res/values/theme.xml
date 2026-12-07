@@ -1,0 +1,7 @@
+<resources>
+    <color name="scheduler_surface">#FCFAFD</color>
+    <style name="SchedulerPlatformTheme" parent="@android:style/Theme.Material.Light.NoActionBar" />
+    <style name="SchedulerTheme" parent="SchedulerPlatformTheme">
+        <item name="android:windowBackground">@color/scheduler_surface</item>
+    </style>
+</resources>

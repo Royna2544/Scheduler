@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -75,6 +76,7 @@ fun WorksiteMapDialog(initial: Worksite?, onDismiss: () -> Unit, onSelect: (Work
 @Composable
 private fun WorksiteMap(initial: Worksite?, modifier: Modifier, onPoint: (Worksite) -> Unit) {
     val onPointSelected by rememberUpdatedState(onPoint)
+    val background = MaterialTheme.colorScheme.surfaceContainerLow.toArgb()
     AndroidView(modifier = modifier, factory = { context ->
         WebView(context).apply {
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -122,5 +124,5 @@ private fun WorksiteMap(initial: Worksite?, modifier: Modifier, onPoint: (Worksi
             }
             loadUrl(url.build().toString())
         }
-    }, onRelease = { it.stopLoading(); it.destroy() }, update = {})
+    }, onRelease = { it.stopLoading(); it.destroy() }, update = { it.setBackgroundColor(background) })
 }

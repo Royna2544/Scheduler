@@ -19,6 +19,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -31,14 +32,17 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
+            val surface = colorResource(R.color.scheduler_surface)
             val palette = if (isSystemInDarkTheme()) darkColorScheme(
-                primary = Color(0xFFCAC3FB), secondaryContainer = Color(0xFF45405F)
+                primary = Color(0xFFCAC3FB), secondaryContainer = Color(0xFF45405F),
+                background = surface, surface = surface
             ) else lightColorScheme(
                 primary = Color(0xFF5B5391), primaryContainer = Color(0xFFE6E1FF),
-                secondaryContainer = Color(0xFFEAE5FB), background = Color(0xFFFCFAFD),
-                surface = Color(0xFFFCFAFD)
+                secondaryContainer = Color(0xFFEAE5FB), background = surface, surface = surface
             )
-            MaterialTheme(colorScheme = palette) { SchedulerApp() }
+            MaterialTheme(colorScheme = palette) {
+                Surface(Modifier.fillMaxSize()) { SchedulerApp() }
+            }
         }
     }
 
