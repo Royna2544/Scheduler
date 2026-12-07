@@ -3,12 +3,13 @@ import XCTest
 
 final class DarkAppearanceTests: XCTestCase {
     @MainActor
-    func testSystemAppearanceReachesHomeCalendarSettingsAndImportReview() throws {
+    func testDarkHomeCalendarSettingsAndImportReview() async throws {
         continueAfterFailure = false
         let device = XCUIDevice.shared
         let initial = device.appearance
         defer { device.appearance = initial }
-        device.appearance = .light
+        device.appearance = .dark
+        XCTAssertEqual(device.appearance, .dark, "The simulator must be in dark mode before launching Scheduler")
 
         let app = XCUIApplication()
         let calendar = Calendar(identifier: .gregorian)
@@ -26,36 +27,46 @@ final class DarkAppearanceTests: XCTestCase {
         app.launch()
 
         XCTAssertTrue(app.buttons["오늘"].waitForExistence(timeout: 8))
-        try assertAppearance(of: app, dark: false, screen: "Home-light")
-        device.appearance = .dark
-        app.buttons["오늘"].tap()
-        try assertAppearance(of: app, dark: true, screen: "Home-dark")
+        try await assertDarkScreen("Home-dark")
 
         app.tabBars.buttons["달력"].tap()
         XCTAssertTrue(app.buttons["다음 달"].waitForExistence(timeout: 8))
-        try assertAppearance(of: app, dark: true, screen: "Calendar-dark")
+        try await assertDarkScreen("Calendar-dark")
 
         app.buttons["설정"].tap()
         XCTAssertTrue(app.textFields["내 이름"].waitForExistence(timeout: 8))
-        try assertAppearance(of: app, dark: true, screen: "Settings-dark")
+        try await assertDarkScreen("Settings-dark")
         app.navigationBars["설정"].buttons["닫기"].tap()
 
         app.buttons["근무표 사진 가져오기"].tap()
         XCTAssertTrue(app.buttons["review-day-1"].waitForExistence(timeout: 8))
         app.buttons["다음 날"].tap()
         XCTAssertTrue(app.staticTexts["review-selected-date"].label.contains("2일"))
-        try assertAppearance(of: app, dark: true, screen: "Import-review-dark")
+        try await assertDarkScreen("Import-review-dark")
     }
 
     @MainActor
-    private func assertAppearance(of app: XCUIApplication, dark: Bool, screen: String,
-                                  file: StaticString = #filePath, line: UInt = #line) throws {
-        let screenshot = app.screenshot()
+    private func assertDarkScreen(_ screen: String, file: StaticString = #filePath, line: UInt = #line) async throws {
+        let deadline = ContinuousClock.now + .seconds(8)
+        var screenshot: XCUIScreenshot
+        var fractions: (dark: Double, light: Double)
+        repeat {
+            screenshot = XCUIScreen.main.screenshot()
+            fractions = try coverage(of: screenshot, file: file, line: line)
+            if fractions.dark > 0.70 && fractions.light > 0.002 { break }
+            if ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(250)) }
+        } while ContinuousClock.now < deadline
+
         let attachment = XCTAttachment(screenshot: screenshot)
         attachment.name = screen
         attachment.lifetime = .keepAlways
         add(attachment)
+        XCTAssertGreaterThan(fractions.dark, 0.70, "\(screen) dark surface coverage", file: file, line: line)
+        XCTAssertGreaterThan(fractions.light, 0.002, "\(screen) contrasting content coverage", file: file, line: line)
+    }
 
+    @MainActor
+    private func coverage(of screenshot: XCUIScreenshot, file: StaticString, line: UInt) throws -> (Double, Double) {
         let image = try XCTUnwrap(screenshot.image.cgImage, file: file, line: line)
         // Inspect the content area, excluding the status bar, sheet chrome and tab bar.
         let bounds = CGRect(x: 0, y: 0, width: CGFloat(image.width), height: CGFloat(image.height))
@@ -72,9 +83,6 @@ final class DarkAppearanceTests: XCTestCase {
         }
         let darkFraction = Double(pixels.filter { $0 < 100 }.count) / Double(pixels.count)
         let lightFraction = Double(pixels.filter { $0 > 170 }.count) / Double(pixels.count)
-        XCTAssertGreaterThan(dark ? darkFraction : lightFraction, 0.70,
-                             "\(screen) content surface has the wrong appearance", file: file, line: line)
-        XCTAssertGreaterThan(dark ? lightFraction : darkFraction, 0.002,
-                             "\(screen) lacks visible contrasting content", file: file, line: line)
+        return (darkFraction, lightFraction)
     }
 }

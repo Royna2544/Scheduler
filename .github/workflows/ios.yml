@@ -62,6 +62,11 @@ jobs:
           SIMULATOR_ID: ${{ steps.simulator.outputs.id }}
         run: |
           mkdir -p build
+          xcrun simctl bootstatus "$SIMULATOR_ID" -b
+          xcrun simctl ui "$SIMULATOR_ID" appearance dark
+          simulator_style=$(xcrun simctl ui "$SIMULATOR_ID" appearance 2>&1)
+          echo "$simulator_style"
+          grep -Eiq '(^|[^[:alpha:]])dark([^[:alpha:]]|$)' <<< "$simulator_style"
           xcodebuild test -project Scheduler.xcodeproj -scheme Scheduler \
             -configuration Debug -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
             -parallel-testing-enabled NO -derivedDataPath build/simulator \
