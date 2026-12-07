@@ -52,6 +52,33 @@ class Device:
             time.sleep(0.25)
         raise AssertionError(f"Missing on screen: {value}")
 
+    def tap_tab(self, label):
+        tree = self.tree()
+        parents = {child: parent for parent in tree.iter() for child in parent}
+        node = next((n for n in tree.iter("node") if n.get("text") == label or n.get("content-desc") == label), None)
+        if node is None:
+            raise AssertionError(f"Missing navigation item: {label}")
+        # Compose can expose the text and the tab's hit target as separate nodes.
+        while node is not None and node.get("clickable") != "true":
+            node = parents.get(node)
+        if node is None:
+            raise AssertionError(f"No clickable navigation item for {label}")
+        print(f"Tapping {label!r} at tab bounds {node.get('bounds')}", flush=True)
+        self.tap(node)
+
+    def report_failure(self):
+        tree = self.tree()
+        labels = [(node.get("text") or node.get("content-desc"), node.get("bounds"))
+                  for node in tree.iter("node") if node.get("text") or node.get("content-desc")]
+        print("Visible elements:", labels, flush=True)
+        print("Activity:", self.adb("shell", "dumpsys", "activity", "activities").decode(errors="replace")
+              .split("mResumedActivity:")[-1].splitlines()[0], flush=True)
+        errors = self.adb("logcat", "-d", "-b", "crash", "-t", "100").decode(errors="replace")
+        print("Crash buffer:", errors, flush=True)
+        if self.output:
+            self.image("failure")
+            ET.ElementTree(tree).write(self.output / "failure.xml", encoding="utf-8")
+
     def tap(self, node):
         left, top, right, bottom = bounds(node)
         self.adb("shell", "input", "tap", (left + right) // 2, (top + bottom) // 2)
@@ -131,7 +158,7 @@ def test_appearance(device):
     home = device.wait("근무표", "text")
     check_label(device.image("home-dark"), home, True, "home title")
 
-    device.tap(device.wait("달력"))
+    device.tap_tab("달력")
     device.wait("이전 달")
     weekday = device.wait("금", "text")
     check_label(device.image("calendar-dark"), weekday, True, "calendar weekday")
@@ -177,9 +204,7 @@ def main():
     try:
         test_appearance(device)
     except Exception:
-        if args.output_dir:
-            device.image("failure")
-            ET.ElementTree(device.tree()).write(args.output_dir / "failure.xml", encoding="utf-8")
+        device.report_failure()
         raise
     finally:
         device.adb("shell", "cmd", "uimode", "night", mode[1])
