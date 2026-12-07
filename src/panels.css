@@ -1,7 +1,12 @@
 @import url('../map/leaflet.css');
 
 #panel .worksite-picker summary { color: var(--primary); font-weight: 650; }
-#panel .worksite-map { height: clamp(14rem, 43vh, 22rem); border-radius: .75rem; }
+#panel .worksite-map { height: clamp(14rem, 43vh, 22rem); border-radius: .75rem; background: var(--wash); }
+#panel .worksite-map .leaflet-bar a { background-color: var(--paper); color: var(--ink); border-color: var(--line); }
+#panel .worksite-map .leaflet-bar a:is(:hover, :focus, .leaflet-disabled) { background-color: var(--wash); }
+#panel .worksite-map .leaflet-bar a.leaflet-disabled { color: var(--muted); }
+#panel .worksite-map .leaflet-control-attribution { background-color: var(--paper); color: var(--secondary); }
+#panel .worksite-map .leaflet-control-attribution a { color: var(--primary); }
 #panel .worksite-picker .map-hint { margin-block: .25rem .6rem; }
 #panel .worksite-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .65rem; }
 #panel .worksite-picker .map-status { margin-top: .5rem; }
@@ -17,7 +22,7 @@
 #panel :is(.photo-preview, .review-checks) { margin-block: .75rem; }
 #panel .photo-preview img { display: block; width: 100%; height: auto; }
 #panel .day-review-nav { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .5rem; align-items: end; }
-#panel .review-person { display: grid; grid-template-columns: minmax(4.5rem, .7fr) minmax(5rem, 1fr) auto; gap: .4rem; align-items: end; padding-block: .8rem; border-top: 1px solid var(--outline-variant, #9caba488); }
+#panel .review-person { display: grid; grid-template-columns: minmax(4.5rem, .7fr) minmax(5rem, 1fr) auto; gap: .4rem; align-items: end; padding-block: .8rem; border-top: 1px solid var(--line); }
 #panel .review-person-name { display: grid; grid-column: 1/-1; gap: .3rem; align-items: start; }
 #panel .name-confirm { display: flex; align-items: center; gap: .45rem; padding-block: .3rem; }
 #panel .name-confirm[hidden] { display: none; }

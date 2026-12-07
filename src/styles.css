@@ -4,6 +4,7 @@
   --paper: #fff;
   --wash: #f1f2f7;
   --line: #dddfe8;
+  --field-outline: #85899a;
   --ink: #212432;
   --secondary: #575d70;
   --muted: #62687b;
@@ -27,6 +28,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #161720; --paper: #20222c; --wash: #282a37; --line: #393b4c;
+    --field-outline: #76798d;
     --ink: #f2f0f8; --secondary: #c4c3d3; --muted: #acaec1;
     --primary: #c6bafa; --on-primary: #2d2159; --active: #362e51;
     --idle-bg: #302b43; --idle-rim: #463c63; --idle-ink: #d2c4ff;
@@ -162,7 +164,7 @@ button, input, select, textarea { touch-action: manipulation; }
 .panel-actions { flex-wrap: wrap; justify-content: flex-end; margin-top: 14px; }
 .panel-body,.field { display: grid; gap: 8px; }
 .panel-body { gap: 12px; }
-#panel input:not([type=checkbox]):not([type=radio]):not([type=file]),#panel select,#panel textarea { min-height: 42px; border: 1px solid var(--line); background: var(--paper); border-radius: 9px; padding: 7px 10px; max-width: 100%; }
+#panel :where(input:not([type=checkbox], [type=radio], [type=file]), select, textarea) { min-height: 42px; border: 1px solid var(--field-outline); background: var(--paper); border-radius: 9px; padding: 7px 10px; max-width: 100%; }
 #panel textarea { min-height: 75px; }
 #panel input[type=checkbox],#panel input[type=radio] { accent-color: var(--primary); }
 .notice { padding: 9px 12px; background: var(--wash); border-radius: 9px; font-size: 14px; }
