@@ -92,6 +92,62 @@ test('two high-confidence readings of the same surname cannot suppress a complet
   assert.equal(selectName([prefix],3,3.7).uncertain,true);
 });
 
+test('repeated partial passes yield to a reading spanning the name cell', () => {
+  const full = {text:'Kim Bo Ra', confidence:72, coverage:.98, kind:'compact'};
+  for (const coverage of [[.31, .31, .31], [null, null, .31], [.76, .76, .76]]) {
+    const partials = ['atlas', 'binary-atlas', 'natural'].map((kind, i) => ({
+      text:'Kim', confidence:[95, 97, 98][i], coverage:coverage[i], kind
+    }));
+    for (const readings of [[...partials, full], [full, ...partials]]) {
+      assert.deepEqual(selectName(readings, 3, 5), {name:'Kim Bo Ra', uncertain:false});
+    }
+  }
+});
+
+test('a partial or unmeasured consensus still needs confirmation', () => {
+  const partial = {text:'Kim', confidence:98, coverage:.31, kind:'natural'};
+  const atlas = {...partial, coverage:null, kind:'atlas'};
+  const repeated = [atlas, {...atlas, kind:'binary-atlas'}];
+  for (const readings of [repeated, [...repeated, partial],
+    [...repeated, partial, {...partial, kind:'compact', coverage:.98, confidence:40}]]) {
+    assert.deepEqual(selectName(readings, 3, 5), {name:'Kim', uncertain:true});
+  }
+});
+
+test('similarly supported full spellings need confirmation even if one is repeated', () => {
+  const first = {text:'Kim Bo Ra', confidence:85, coverage:.98, kind:'natural'};
+  const second = {text:'Kim Bo Na', confidence:84, coverage:.97, kind:'compact'};
+  const readings = [first, {...first, coverage:null, kind:'atlas'}, {...first, coverage:null, kind:'binary-atlas'}, second];
+  for (const order of [readings, readings.toReversed()]) {
+    assert.deepEqual(selectName(order, 3, 5), {name:first.text, uncertain:true});
+  }
+});
+
+test('conflicting evidence keeps the measured spelling pending review', () => {
+  const measured = {text:'Kim Bo Ra', confidence:75, coverage:.80, kind:'natural'};
+  for (const rival of [
+    {text:'Kim Bo Na', confidence:98, coverage:null, kind:'atlas'},
+    {text:'Kim Bo Ram', confidence:40, coverage:.99, kind:'compact'},
+  ]) {
+    for (const readings of [[measured, rival], [rival, measured]]) {
+      assert.deepEqual(selectName(readings, 3, 5), {name:measured.text, uncertain:true});
+    }
+  }
+});
+
+test('a full-span short name or mixed-script name keeps its spelling', () => {
+  for (const [text, minHangul, aspect] of [
+    ['김', 1, 1], ['이준', 2, 2], ['Li', 3, 2], ['민서 Lee', 3, 5],
+  ]) {
+    assert.deepEqual(selectName([{text, confidence:90, coverage:.98, kind:'natural'}], minHangul, aspect),
+      {name:text, uncertain:false});
+  }
+  const short = {text:'Li', confidence:91, coverage:.98, kind:'natural'};
+  const longer = {text:'Liam', confidence:89, coverage:.36, kind:'compact'};
+  assert.deepEqual(selectName([short, longer], 3, 2), {name:'Li', uncertain:false});
+  assert.deepEqual(selectName([short, {...longer, coverage:.98}], 3, 2), {name:'Li', uncertain:true});
+});
+
 test('keeps internal word breaks in foreign and mixed names and removes Hangul tracking', () => {
   assert.equal(cleanName('. 봄 하 늘 '),'봄하늘');
   assert.equal(cleanName('Kim   Bo Ra'),'Kim Bo Ra');

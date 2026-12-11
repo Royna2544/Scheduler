@@ -147,6 +147,7 @@ async function recoverTrackedSyllables(worker, cell) {
 
 // An identical prefix in multiple passes must not outvote an observation spanning the actual ink.
 export function selectName(candidates, minHangul, aspect) {
+  const minConfidence = 68;
   const groups = new Map();
   for (const c of candidates.filter(c=>c.text)) {
     const key=compactKey(c.text);
@@ -155,26 +156,35 @@ export function selectName(candidates, minHangul, aspect) {
   }
   const ranking=[];
   for (const [key, group] of groups) {
-    const full = group.filter(c=>c.coverage!==null);
-    const coverage = full.length ? Math.max(...full.map(c=>c.coverage)) : .74;
+    const measured = group.filter(c=>c.coverage != null);
+    const coverage = measured.length ? Math.max(...measured.map(c=>c.coverage)) : null;
+    // Confidence and span must come from the same pass to establish completeness.
+    const supportedCoverage = Math.max(0, ...measured.filter(c=>c.confidence>=minConfidence).map(c=>c.coverage));
     const conf = Math.max(...group.map(c=>c.confidence));
     const short = (onlyHangul(key) && key.length<minHangul) || ([...key].length===1 && aspect>1.55);
     const votes = new Set(group.map(c=>['natural','compact','raw-line'].includes(c.kind)?'cell-line':c.kind)).size;
-    const complete = !short && (coverage>=.75 || (votes>=2 && key.length>=minHangul));
     const mixed = /[A-Za-z]/u.test(key) && /[가-힣]/u.test(key);
     const mixedEvidence = mixed && group.some(c=>c.confidence>=78 && ['atlas','binary-atlas','natural'].includes(c.kind));
-    const score = (short ? -190 : 0) + (coverage<.56 && !complete ? -60 : 0) +
-      31*coverage + conf*.55 + 14*votes + (complete?20:0) + (mixedEvidence?12:0);
+    const score = (short ? -190 : 0) + (coverage!==null && coverage<.56 ? -60 : 0) +
+      31*(coverage ?? .74) + conf*.55 + 14*votes + (mixedEvidence?12:0);
     // Preserve meaningful word breaks from the uncompressed line. Compacted Korean
     // renderings intentionally suppress tracking and aren't a source for Latin spacing.
     const spaced = group.find(c=>c.kind==='natural' && c.text.includes(' ')) ??
       group.find(c=>c.text.includes(' ')) ?? group[0];
-    ranking.push({name:spaced.text,score,short,coverage,confidence:conf,votes,complete});
+    ranking.push({key,name:spaced.text,score,short,coverage,supportedCoverage,confidence:conf,votes});
   }
   ranking.sort((a,b)=>b.score-a.score);
-  const first=ranking[0], next=ranking[1];
-  const uncertain = !first || !first.complete || first.confidence<68 ||
-    (next?.name && !next.short && next.confidence>=68 && first.score-next.score<16);
+  // Allow 15 percentage points for bounding-box variation between renderings.
+  const widest = Math.max(0, ...ranking.filter(r=>!r.short).map(r=>r.coverage ?? 0));
+  const fullReadings = ranking.filter(r=>!r.short && r.supportedCoverage>=.75);
+  const finalists = fullReadings.filter(r=>r.supportedCoverage>=widest - .15);
+  // A much wider, low-confidence pass calls for review. Keep the supported spelling
+  // as the suggestion even when that pass puts it outside the coverage margin.
+  const first = finalists[0] ?? fullReadings[0] ?? ranking[0];
+  // Votes can order suggestions. Unexplained competing text still needs review.
+  const uncertain = finalists.length !== 1 || ranking.some(r=>
+    !r.short && r.confidence>=minConfidence && !first.key.includes(r.key) &&
+    (r.votes>=2 || first.score - r.score<16));
   return {name:first?.name || '',uncertain};
 }
 
