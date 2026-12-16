@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  activeSlot, adjacent, buildICS, commuteTimes, dayKey, defaultProfile, displayName, endOfSlot, loadState,
-  markLabel, monthKey, nextPersonalSlot, nextShiftDetail, personalLabel, personalStatus, rosterError, saveState
+  activeSlot, adjacent, applyAnnualLeave, buildICS, commuteTimes, dayKey, defaultProfile, displayName, endOfSlot,
+  loadState, markLabel, monthKey, nextLeaveTarget, nextPersonalSlot, nextShiftDetail, personalLabel, personalStatus,
+  rosterError, saveState
 } from '../src/domain.js';
 
 const local = (y, m, d, h = 0, min = 0) => new Date(y, m - 1, d, h, min);
@@ -42,6 +43,32 @@ test('an overnight shift remains active across New Year', () => {
   assert.equal(personalLabel(data, now), '내 근무 · 야간');
   assert.equal(personalStatus(data, now), '퇴근까지 6시간 30분');
   assert.equal(nextShiftDetail(data, now), '다음 근무: 1월 2일 (토) 주간 · 1일 남음');
+});
+
+test('annual leave updates the next roster month and stops at an unknown assignment', () => {
+  const now = local(2026, 12, 31, 20);
+  const data = state(roster(2026, 12, {}), roster(2027, 1, { 1: '★', 3: '○', 4: '?', 5: '★' }));
+  const updated = applyAnnualLeave(data, nextLeaveTarget(data, now), now);
+  assert.equal(data.rosters['2027-01'].people[0].marks[0], '★');
+  assert.equal(updated.rosters['2027-01'].people[0].marks[0], '연차');
+  assert.equal(updated.rosters['2026-12'], data.rosters['2026-12']);
+  assert.deepEqual(commuteTimes(updated, now), { start: local(2027, 1, 3, 8, 30), end: local(2027, 1, 3, 17, 30) });
+  assert.doesNotMatch(buildICS(updated, now), /UID:2027-01-01-/);
+  const afterSecond = applyAnnualLeave(updated, nextLeaveTarget(updated, now), now);
+  assert.equal(nextLeaveTarget(afterSecond, now), null);
+});
+
+test('annual leave cannot move to another shift or person while confirmation is open', () => {
+  const now = local(2026, 12, 3, 10);
+  const data = state(roster(2026, 12, { 4: '○', 5: '★' }));
+  const target = nextLeaveTarget(data, now);
+  assert.throws(() => applyAnnualLeave(data, target, local(2026, 12, 4, 8, 30)), /변경/);
+  const changed = applyAnnualLeave(data, target, now);
+  assert.throws(() => applyAnnualLeave(changed, target, now), /변경/);
+  const rosterRows = data.rosters['2026-12'].people;
+  rosterRows.push({ ...rosterRows[0], name: '동료' });
+  data.profile.myName = '동료';
+  assert.throws(() => applyAnnualLeave(data, target, now), /변경/);
 });
 
 test('commute forecasts distinguish the current end and next start across an overnight shift', () => {

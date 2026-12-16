@@ -1,6 +1,6 @@
 import {
   activeSlot, adjacent, commuteTimes, dayKey, displayName, markLabel, markOn, monthKey,
-  nextShiftDetail, personalLabel, personalStatus
+  nextLeaveTarget, nextShiftDetail, personalLabel, personalStatus
 } from "./domain.js";
 import { createForecastClient, inForecastWindow, weatherAt, commuteTimeText } from './weather.js';
 
@@ -118,7 +118,7 @@ function bindDate(day, select, edit) {
   });
 }
 
-export function mountHome(root, { getState, onImport, onSettings, onExport, onEditDay }) {
+export function mountHome(root, { getState, onImport, onSettings, onExport, onEditDay, onAnnualLeave }) {
   let tab = "work";
   let pinned = null;
   let month = monthStart(new Date());
@@ -278,7 +278,20 @@ export function mountHome(root, { getState, onImport, onSettings, onExport, onEd
     const eyebrow = node("div", "personal-label");
     eyebrow.append(icon("clock"), node("span", "", label));
     cardCopy.append(eyebrow, node("h2", "personal-status", status));
-    if (next) cardCopy.append(node("p", "next-duty", next));
+    const target = nextLeaveTarget(state, now);
+    if (next || target) {
+      const duty = node("div", "next-duty");
+      duty.append(node("p", "", next ?? `다음 근무: 오늘 ${shifts[target.shift].label}`));
+      if (target) {
+        const leave = button("button hero-action", "연차", () => {
+          const when = `${dateTitle(target.date)} ${shifts[target.shift].label}`;
+          if (window.confirm(`${target.name}님의 ${when} 근무를 연차로 변경할까요?`)) onAnnualLeave(target);
+        });
+        leave.dataset.focusId = "annual-leave";
+        duty.append(leave);
+      }
+      cardCopy.append(duty);
+    }
     if (!hasRosters || !state.profile.myName) {
       const action = !hasRosters ? button("button hero-action", "사진 선택", onImport, "import")
         : button("button hero-action", "내 이름 설정", onSettings, "settings");

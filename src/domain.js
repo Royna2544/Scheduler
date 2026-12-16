@@ -72,9 +72,16 @@ export function activeSlot(now, profile) {
   return now < startOfSlot(night, profile) ? day : night;
 }
 
+function myRow(state, date) {
+  return state.rosters[monthKey(date)]?.people.find(row => row.name === state.profile.myName);
+}
+
 function myMark(state, date) {
-  const person = state.rosters[monthKey(date)]?.people.find(row => row.name === state.profile.myName);
-  return markOn(person, date);
+  return markOn(myRow(state, date), date);
+}
+
+function isMyShift(state, slot) {
+  return myMark(state, slot.date) === shiftMarks[slot.shift];
 }
 
 export function nextPersonalSlot(state, now = new Date()) {
@@ -88,11 +95,29 @@ export function nextPersonalSlot(state, now = new Date()) {
   }
 }
 
+export function nextLeaveTarget(state, now = new Date()) {
+  if (isMyShift(state, activeSlot(now, state.profile))) return null;
+  const next = nextPersonalSlot(state, now);
+  if (!next) return null;
+  const { name, role } = myRow(state, next.date);
+  return { ...next, name, role };
+}
+
+export function applyAnnualLeave(state, target, now = new Date()) {
+  // The shift may have started or another tab may have edited the roster during confirmation.
+  const next = nextLeaveTarget(state, now);
+  if (!next || next.name !== target.name || next.shift !== target.shift || dayKey(next.date) !== dayKey(target.date)) {
+    throw new Error('다음 근무가 변경됐어요. 근무표를 다시 확인해 주세요.');
+  }
+  return applyDayChanges(state, target.date, [{
+    name: target.name, role: target.role, before: shiftMarks[target.shift], after: '연차'
+  }]);
+}
+
 export function commuteTimes(state, now = new Date()) {
   const active = activeSlot(now, state.profile);
   const next = nextPersonalSlot(state, now);
-  const working = myMark(state, active.date) === shiftMarks[active.shift];
-  const departing = working ? active : next;
+  const departing = isMyShift(state, active) ? active : next;
   return {
     start: next ? startOfSlot(next, state.profile) : null,
     end: departing ? endOfSlot(departing, state.profile) : null
@@ -113,7 +138,7 @@ function remaining(from, until) {
 
 export function personalLabel(state, now = new Date()) {
   const current = activeSlot(now, state.profile);
-  if (myMark(state, current.date) === shiftMarks[current.shift]) return '내 근무 · ' + markLabel(shiftMarks[current.shift]);
+  if (isMyShift(state, current)) return '내 근무 · ' + markLabel(shiftMarks[current.shift]);
   const today = myMark(state, now);
   if (today?.trim() && !['○', '★', '?'].includes(today)) return '내 근무 · 오늘 ' + markLabel(today);
   const next = nextPersonalSlot(state, now);
@@ -124,7 +149,7 @@ export function personalStatus(state, now = new Date()) {
   if (!Object.keys(state.rosters).length) return '근무표를 가져와 주세요';
   if (!state.profile.myName.trim()) return '내 이름을 선택해 주세요';
   const current = activeSlot(now, state.profile);
-  if (myMark(state, current.date) === shiftMarks[current.shift]) {
+  if (isMyShift(state, current)) {
     return '퇴근까지 ' + remaining(now, endOfSlot(current, state.profile));
   }
   const next = nextPersonalSlot(state, now);

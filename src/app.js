@@ -1,4 +1,4 @@
-import { loadState, saveState, buildICS, applyDayChanges } from './domain.js';
+import { loadState, saveState, buildICS, applyDayChanges, applyAnnualLeave } from './domain.js';
 import { mountHome } from './home.js';
 import { openImport, openSettings, openDayEditor } from './panels.js';
 import { setupInstall } from './pwa.js';
@@ -44,6 +44,7 @@ const refresh = mountHome(document.querySelector('#app'), {
   onSettings: () => openSettings(dialog, state,
     profile => persist(latest => ({ ...latest, profile })), exportCalendar, install),
   onExport: exportCalendar,
+  onAnnualLeave: target => persist(latest => applyAnnualLeave(latest, target), { keepDate: true }),
   onEditDay: date => openDayEditor(dialog, state, date,
     changes => persist(latest => applyDayChanges(latest, date, changes), { keepDate: true })),
 });

@@ -95,7 +95,8 @@ button, input, select, textarea { touch-action: manipulation; }
 .personal-label { display: flex; align-items: center; gap: 7px; color: var(--tone-ink); font-size: 13px; font-weight: 720; }
 .personal-label .ui-icon { width: 17px; height: 17px; }
 .personal-status { margin-top: 6px; font-size: clamp(23px, 2.6vw, 32px); font-weight: 750; letter-spacing: -.055em; line-height: 1.35; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.next-duty { margin-top: 8px; font-size: 14px; color: var(--secondary); }
+.next-duty { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: 8px; font-size: 14px; color: var(--secondary); }
+.next-duty .hero-action { margin-top: 0; }
 .hero-action { margin-top: 12px; min-height: 36px; background: var(--paper); color: var(--tone-ink); border: 1px solid var(--tone-rim); border-radius: 10px; padding: 5px 12px; }
 .hero-motif { width: clamp(58px,8vw,88px); aspect-ratio: 1; display: grid; flex: none; place-items: center; border-radius: 50%; border: 1px solid var(--tone-rim); color: var(--tone-ink); background: color-mix(in srgb, var(--tone-bg) 54%, var(--paper)); }
 .hero-motif .ui-icon { width: 46%; height: 46%; stroke-width: 1.4; }
