@@ -25,6 +25,22 @@ def bounds(node):
     return tuple(map(int, re.findall(r"\d+", node.get("bounds"))))
 
 
+def has_area(node):
+    left, top, right, bottom = bounds(node)
+    return right > left and bottom > top
+
+
+def tap_target(tree, label):
+    # API 30 can report an empty label rectangle even when its tab is on screen.
+    parents = {child: parent for parent in tree.iter() for child in parent}
+    node = label
+    while node is not None:
+        if node.get("clickable") == "true" and has_area(node):
+            return node
+        node = parents.get(node)
+    return label if has_area(label) else None
+
+
 class Device:
     def __init__(self, serial, output):
         self.serial = serial
@@ -42,29 +58,29 @@ class Device:
             return ET.fromstring(dump[start:end + len(b"</hierarchy>")])
         return ET.Element("hierarchy")  # The activity can be recreating after a mode change.
 
-    def wait(self, value, attribute=None):
+    def wait(self, value, attribute=None, scroll=False, for_tap=False):
+        pattern = value if isinstance(value, re.Pattern) else re.compile(re.escape(value))
         deadline = time.monotonic() + 22
         while time.monotonic() < deadline:
-            for node in self.tree().iter("node"):
+            tree = self.tree()
+            for node in tree.iter("node"):
                 fields = (attribute,) if attribute else ("text", "content-desc")
-                if any(node.get(key) == value for key in fields):
-                    return node
+                if any(pattern.fullmatch(node.get(key, "")) for key in fields):
+                    if for_tap:
+                        target = tap_target(tree, node)
+                        if target is not None:
+                            return target
+                    elif has_area(node):
+                        return node
+            if scroll:
+                scroller = tree.find(".//node[@class='android.widget.ScrollView']")
+                if scroller is not None:
+                    left, top, right, bottom = bounds(scroller)
+                    mid, height = (left + right) // 2, bottom - top
+                    self.adb("shell", "input", "swipe", mid, top + height * 3 // 4,
+                             mid, top + height // 3, 350)
             time.sleep(0.25)
         raise AssertionError(f"Missing on screen: {value}")
-
-    def tap_tab(self, label):
-        tree = self.tree()
-        parents = {child: parent for parent in tree.iter() for child in parent}
-        node = next((n for n in tree.iter("node") if n.get("text") == label or n.get("content-desc") == label), None)
-        if node is None:
-            raise AssertionError(f"Missing navigation item: {label}")
-        # Compose can expose the text and the tab's hit target as separate nodes.
-        while node is not None and node.get("clickable") != "true":
-            node = parents.get(node)
-        if node is None:
-            raise AssertionError(f"No clickable navigation item for {label}")
-        print(f"Tapping {label!r} at tab bounds {node.get('bounds')}", flush=True)
-        self.tap(node)
 
     def report_failure(self):
         tree = self.tree()
@@ -79,8 +95,10 @@ class Device:
             self.image("failure")
             ET.ElementTree(tree).write(self.output / "failure.xml", encoding="utf-8")
 
-    def tap(self, node):
+    def tap(self, value, attribute=None, scroll=False):
+        node = self.wait(value, attribute, scroll, for_tap=True)
         left, top, right, bottom = bounds(node)
+        print(f"Tapping {value!r} at {node.get('bounds')}", flush=True)
         self.adb("shell", "input", "tap", (left + right) // 2, (top + bottom) // 2)
 
     def image(self, name):
@@ -118,6 +136,24 @@ def check_label(image, node, dark, label):
             legible += count
     if legible < 8:
         raise AssertionError(f"{label}: too few visible text pixels with 4.5:1 contrast on {bg}")
+    return bg
+
+
+def check_shift_cards(device):
+    backgrounds = []
+    for shift in ("주간", "야간"):
+        device.tap(shift, "text")
+        # The cards on either side of the active shift show the opposite shift.
+        card = device.wait(re.compile(r"\d+일 " + shift), "text")
+        label = device.wait(shift, "text")
+        selected = device.tree().findall(".//node[@selected='true']")
+        if not any(node.get("text") == shift for tab in selected for node in tab.iter("node")):
+            raise AssertionError(f"{shift} tab did not become selected")
+        image = device.image("home-" + ("day" if shift == "주간" else "night") + "-shift-dark")
+        check_label(image, label, True, f"{shift} selected tab")
+        backgrounds.append(check_label(image, card, True, f"{shift} roster card"))
+    if backgrounds[0] == backgrounds[1]:
+        raise AssertionError("Day and night roster cards lost their distinct surface colors")
 
 
 def check_settings(device, dark):
@@ -139,17 +175,18 @@ def check_settings(device, dark):
         check_surface(max(stripe.getcolors(stripe.width))[1], dark, f"settings {bar} bar")
 
 
-def show_time_picker(device):
-    for _ in range(5):
-        nodes = device.tree()
-        clock = next((n for n in nodes.iter("node") if re.fullmatch(r"\d\d:\d\d", n.get("text", ""))), None)
-        if clock is not None:
-            device.tap(clock)
-            return
-        left, top, right, bottom = bounds(next(nodes.iter("node")))
-        mid, height = (left + right) // 2, bottom - top
-        device.adb("shell", "input", "swipe", mid, top + height * 3 // 4, mid, top + height // 3, 350)
-    raise AssertionError("No shift time was available in Settings")
+def check_settings_card(device):
+    heading = device.wait("내 근무", "text")
+    image = device.image("settings-card-dark")
+    check_label(image, heading, True, "settings section heading")
+    # Cross both screen edges, both gutters and both card outlines at the level of
+    # the heading. Sampling only points in the gutters would miss a 1px white border.
+    left, top, _, bottom = bounds(heading)
+    y = (top + bottom) // 2
+    for start in (0, image.width - left):
+        stripe = image.crop((start, y, start + left, y + 1))
+        for _, color in stripe.getcolors(stripe.width):
+            check_surface(color, True, "settings card and screen edges")
 
 
 def test_appearance(device):
@@ -157,15 +194,21 @@ def test_appearance(device):
     device.adb("shell", "am", "start", "-S", "-W", "-n", "com.royna.sched/.MainActivity")
     home = device.wait("근무표", "text")
     check_label(device.image("home-dark"), home, True, "home title")
+    check_shift_cards(device)
 
-    device.tap_tab("달력")
+    device.tap("달력")
     device.wait("이전 달")
     weekday = device.wait("금", "text")
     check_label(device.image("calendar-dark"), weekday, True, "calendar weekday")
 
-    device.tap(device.wait("설정", "content-desc"))
+    device.tap("근무자", "text")
+    search = device.wait("이름 또는 별명 검색", "text")
+    check_label(device.image("workers-dark"), search, True, "worker search")
+
+    device.tap("설정", "content-desc")
     check_settings(device, True)
-    show_time_picker(device)
+    check_settings_card(device)
+    device.tap(re.compile(r"\d\d:\d\d"), "text", scroll=True)
     ok = device.wait("android:id/button1", "resource-id")
     check_label(device.image("time-picker-dark"), ok, True, "native time picker action")
     device.adb("shell", "input", "keyevent", "KEYCODE_BACK")
@@ -176,18 +219,26 @@ def test_appearance(device):
     device.adb("shell", "cmd", "uimode", "night", "yes")
     check_settings(device, True)
 
-    device.tap(device.wait("뒤로"))
-    device.tap(device.wait("설정", "content-desc"))
+    device.tap("지도에서 선택", scroll=True)
+    map_title = device.wait("근무지 선택", "text")
+    center = device.wait("지도 중심 선택")
+    map_image = device.image("worksite-map-dark")
+    check_label(map_image, map_title, True, "map dialog title")
+    check_label(map_image, center, True, "embedded map control")
+    device.tap("닫기")
+
+    device.tap("뒤로")
+    device.tap("설정", "content-desc")
     device.wait("내 근무")
     direct = next((n for n in device.tree().iter("node") if n.get("text") == "직접 입력"), None)
     if direct is not None:
-        device.tap(direct)
-    device.tap(device.wait("android.widget.EditText", "class"))
+        device.tap("직접 입력")
+    device.tap("android.widget.EditText", "class")
     device.adb("shell", "input", "text", "AppearanceTest")
-    device.tap(device.wait("뒤로"))
+    device.tap("뒤로")
     prompt = device.wait("저장할까요?")
     check_label(device.image("unsaved-dark"), prompt, True, "unsaved settings dialog")
-    device.tap(device.wait("저장하지 않고 닫기"))
+    device.tap("저장하지 않고 닫기")
     device.wait("설정", "content-desc")
 
 
@@ -208,7 +259,8 @@ def main():
         raise
     finally:
         device.adb("shell", "cmd", "uimode", "night", mode[1])
-    print("Passed home, calendar, Settings edges and text, time picker, unsaved dialog and theme switching.")
+    print("Passed shift cards, calendar, worker search, Settings edges and text, time picker, map controls, "
+          "unsaved dialog and theme switching.")
 
 
 if __name__ == "__main__":

@@ -54,14 +54,14 @@ private fun Slot.page() = ((date.toEpochDay() - firstDate.toEpochDay()) * 2 +
 private fun slotAt(page: Int) = Slot(firstDate.plusDays(page / 2L), if (page % 2 == 0) Shift.DAY else Shift.NIGHT)
 private fun Shift.title() = if (this == Shift.DAY) "주간" else "야간"
 private fun Slot.title() = "${date.dayOfMonth}일 ${shift.title()}"
-private fun LocalDate.weekday() = dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.KOREAN)
-private fun YearMonth.monthLabel() = "${year}년 ${monthValue}월"
+internal fun LocalDate.weekday() = dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.KOREAN)
+internal fun YearMonth.monthLabel() = "${year}년 ${monthValue}월"
 private fun List<Person>.assigned(slot: Slot) = filter {
     it.marks.getOrNull(slot.date.dayOfMonth - 1) == slot.shift.mark
 }
 
 @Composable
-private fun shiftSurface(shift: Shift): Color {
+internal fun shiftSurface(shift: Shift): Color {
     val dark = MaterialTheme.colorScheme.surface.luminance() < .45f
     return when (shift) {
         Shift.DAY -> if (dark) Color(0xFF3E321D) else Color(0xFFFFF3D8)
@@ -70,7 +70,7 @@ private fun shiftSurface(shift: Shift): Color {
 }
 
 @Composable
-private fun shiftInk(shift: Shift): Color {
+internal fun shiftInk(shift: Shift): Color {
     val dark = MaterialTheme.colorScheme.surface.luminance() < .45f
     return when (shift) {
         Shift.DAY -> if (dark) Color(0xFFFFCD70) else Color(0xFF8A5A00)
@@ -79,9 +79,11 @@ private fun shiftInk(shift: Shift): Color {
 }
 
 @Composable
-private fun HomeIcon(image: Int, description: String?, modifier: Modifier = Modifier, color: Color = LocalContentColor.current) {
+internal fun HomeIcon(image: Int, description: String?, modifier: Modifier = Modifier, color: Color = LocalContentColor.current) {
     Icon(painterResource(image), description, modifier, tint = color)
 }
+
+private enum class HomeTab { WORK, CALENDAR, WORKERS }
 
 @Composable
 fun HomeScreen(
@@ -105,28 +107,46 @@ fun HomeScreen(
     val pager = rememberPagerState(initialPage = initial.page()) { pageCount }
     val scope = rememberCoroutineScope()
     val selected = slotAt(pager.currentPage)
-    var calendar by rememberSaveable { mutableStateOf(false) }
+    var tab by rememberSaveable { mutableStateOf(HomeTab.WORK) }
+    var workerMonth by rememberSaveable { mutableStateOf<String?>(null) }
+    var workerQuery by rememberSaveable { mutableStateOf("") }
+    var chosenWorker by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(prefs.myName) {
+        if (chosenWorker == prefs.myName) {
+            chosenWorker = null
+            workerQuery = ""
+        }
+    }
     var editingDay by rememberSaveable { mutableStateOf<String?>(null) }
     var shownMonth by rememberSaveable { mutableStateOf(YearMonth.from(selected.date).toString()) }
     var previousLive by remember { mutableStateOf(live.page()) }
     LaunchedEffect(live) {
-        if (!calendar && previousLive != live.page() && pager.currentPage == previousLive) {
+        if (tab == HomeTab.WORK && previousLive != live.page() && pager.currentPage == previousLive) {
             pager.scrollToPage(live.page())
         }
         previousLive = live.page()
     }
     fun goTo(slot: Slot, animate: Boolean = false) {
-        calendar = false
+        tab = HomeTab.WORK
         scope.launch {
             if (animate && abs(slot.page() - pager.currentPage) == 1) pager.animateScrollToPage(slot.page())
             else pager.scrollToPage(slot.page())
         }
     }
     fun showCalendar() {
-        shownMonth = YearMonth.from(selected.date).toString()
-        calendar = true
+        if (tab == HomeTab.WORK) shownMonth = YearMonth.from(selected.date).toString()
+        if (tab == HomeTab.WORKERS) shownMonth = workerMonth ?: shownMonth
+        tab = HomeTab.CALENDAR
     }
-    androidx.activity.compose.BackHandler(enabled = calendar && editingDay == null) { calendar = false }
+    fun showWorkers() {
+        if (tab == HomeTab.CALENDAR) workerMonth = shownMonth
+        if (workerMonth == null) {
+            val date = if (selected == live) now.toLocalDate() else selected.date
+            workerMonth = YearMonth.from(date).toString()
+        }
+        tab = HomeTab.WORKERS
+    }
+    androidx.activity.compose.BackHandler(enabled = tab != HomeTab.WORK && editingDay == null) { tab = HomeTab.WORK }
 
     val dayToEdit = editingDay?.let(LocalDate::parse)
     if (dayToEdit != null) {
@@ -168,19 +188,29 @@ fun HomeScreen(
                     }
                 }
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                    NavigationBarItem(selected = !calendar, onClick = { calendar = false },
+                    NavigationBarItem(selected = tab == HomeTab.WORK, onClick = { tab = HomeTab.WORK },
                         icon = { HomeIcon(R.drawable.home_people, null) }, label = { Text("근무") })
-                    NavigationBarItem(selected = calendar, onClick = { if (!calendar) showCalendar() },
+                    NavigationBarItem(selected = tab == HomeTab.CALENDAR, onClick = ::showCalendar,
                         icon = { HomeIcon(R.drawable.home_calendar, null) }, label = { Text("달력") })
+                    NavigationBarItem(selected = tab == HomeTab.WORKERS, onClick = ::showWorkers,
+                        icon = { HomeIcon(R.drawable.home_search, null) }, label = { Text("근무자") })
                 }
             }
         }
     ) { insets ->
-        if (calendar) {
+        if (tab == HomeTab.WORKERS) {
+            WorkerSchedule(
+                month = YearMonth.parse(workerMonth ?: shownMonth), today = now.toLocalDate(), rosters = rosters, prefs = prefs,
+                query = workerQuery, chosenName = chosenWorker, onMonth = { workerMonth = it.toString() },
+                onQuery = { workerQuery = it; chosenWorker = null },
+                onChoose = { workerQuery = it.name; chosenWorker = it.name },
+                onImport = onImport, modifier = Modifier.padding(insets).consumeWindowInsets(insets)
+            )
+        } else if (tab == HomeTab.CALENDAR) {
             val month = YearMonth.parse(shownMonth)
             HomeCalendar(month, selected.date, now.toLocalDate(), rosters, prefs,
                 onMonth = { shownMonth = it.toString() }, onToday = { goTo(live) },
-                onDate = { goTo(Slot(it, selected.shift)) }, onEditDay = { editingDay = it.toString() },
+                onDate = { workerMonth = shownMonth; goTo(Slot(it, selected.shift)) }, onEditDay = { editingDay = it.toString() },
                 onImport = onImport, modifier = Modifier.padding(insets))
         } else {
             Column(Modifier.padding(insets).fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -322,7 +352,7 @@ private fun RoleNames(label: String, people: List<Person>, prefs: Prefs) {
     Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     if (people.isEmpty()) Text("없음", style = MaterialTheme.typography.bodyMedium)
     people.forEach { person ->
-        val displayName = staffDisplayName(person.name, prefs.titles[person.name].takeIf { person.role == Role.STAFF })
+        val displayName = person.displayName(prefs)
         FlowRow(Modifier.semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(displayName, Modifier.align(Alignment.CenterVertically),

@@ -56,6 +56,24 @@ fun staffDisplayName(original: String, saved: String?): String {
     return if (display.isEmpty() || display == original) original else "$display ($original)"
 }
 
+fun Person.displayName(prefs: Prefs) =
+    staffDisplayName(name, prefs.titles[name].takeIf { role == Role.STAFF })
+
+fun Roster.matchingWorkers(query: String, prefs: Prefs, chosenName: String? = null): List<Person> {
+    val term = query.filterNot(Char::isWhitespace)
+    return people.filter { person ->
+        when {
+            person.name == prefs.myName -> false
+            chosenName != null -> person.name == chosenName
+            term.isEmpty() -> true
+            else -> person.displayName(prefs).filterNot(Char::isWhitespace).contains(term, ignoreCase = true)
+        }
+    }
+}
+
+internal fun YearMonth.workerStartIndex(today: LocalDate, workersPerDay: Int): Int =
+    if (this == YearMonth.from(today)) (today.dayOfMonth - 1) * workersPerDay else 0
+
 data class Prefs(
     val myName: String = "",
     val dayStart: LocalTime = LocalTime.of(8, 30),
@@ -93,6 +111,24 @@ fun activeSlot(now: LocalDateTime, p: Prefs): Slot {
 
 private fun Map<YearMonth, Roster>.myMark(date: LocalDate, name: String): String? =
     get(YearMonth.from(date))?.people?.find { it.name == name }?.marks?.getOrNull(date.dayOfMonth - 1)
+
+fun Map<YearMonth, Roster>.workerRelations(date: LocalDate, person: Person, prefs: Prefs): List<String> {
+    if (prefs.myName.isBlank() || person.name == prefs.myName) return emptyList()
+    val mark = person.marks.getOrNull(date.dayOfMonth - 1) ?: return emptyList()
+    val shift = Shift.entries.find { it.mark == dutyMark(mark) } ?: return emptyList()
+    val slot = Slot(date, shift)
+    fun working(at: Slot) = myMark(at.date, prefs.myName)?.let(::dutyMark) == at.shift.mark
+
+    return buildList {
+        if (working(slot)) add("함께 근무")
+        if (working(slot.previous())) {
+            add(if (shift == Shift.DAY) "전날 내 야간 후 교대" else "내 주간 후 교대")
+        }
+        if (working(slot.next())) {
+            add(if (shift == Shift.DAY) "내 야간과 교대" else "다음 날 내 주간과 교대")
+        }
+    }
+}
 
 private fun nextPersonalSlot(rosters: Map<YearMonth, Roster>, p: Prefs, now: LocalDateTime): Slot? {
     var slot = activeSlot(now, p).next()
