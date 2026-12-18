@@ -152,6 +152,36 @@ button, input, select, textarea { touch-action: manipulation; }
 .month-sheet .day-number { font-size: 16px; }
 .month-sheet .day-cell small { font-size: 12px; }
 .month-empty { display: flex; align-items: center; justify-content: center; gap: 4px; flex-wrap: wrap; border-top: 1px solid var(--line); margin-top: 14px; padding-top: 10px; color: var(--secondary); font-size: 14px; }
+#app:has(.workers-page) { height: calc(100dvh - var(--bottom-nav, 0px) - env(safe-area-inset-bottom, 0px)); }
+.page:has(.workers-page) { display: flex; min-height: 0; }
+.workers-page { display: flex; flex-direction: column; width: 100%; max-width: 52rem; min-height: 0; margin-inline: auto; }
+.worker-month, .worker-search input { border: 1px solid var(--field-outline); border-radius: 10px; color: var(--ink); background: var(--paper); }
+.worker-month { min-height: 42px; padding-inline: 10px; font-size: .9rem; }
+.worker-sheet { display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); padding: clamp(12px, 3vw, 24px); }
+.worker-sheet:has(.worker-table) { flex: 1; }
+.worker-sheet > :not(.worker-results), .workers-page .page-heading { flex: none; }
+.worker-search { position: relative; }
+.worker-search .ui-icon { position: absolute; inset-inline-start: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+.worker-search input { width: 100%; min-height: 44px; padding: 8px 12px 8px 42px; }
+.worker-search input::placeholder { opacity: 1; color: var(--muted); }
+.worker-choices { display: flex; flex-wrap: wrap; gap: 6px; max-height: min(9rem, 16dvh); overflow: auto; padding: 4px; margin: 6px -4px 0; }
+.worker-choice { min-height: 36px; max-width: 100%; overflow-wrap: anywhere; padding: 4px 12px; border-radius: 1rem; background: var(--wash); color: var(--secondary); font-size: .875rem; }
+.worker-choice[aria-pressed=true] { background: var(--active); color: var(--primary); font-weight: 650; }
+.worker-message { margin: 14px 0 4px; color: var(--muted); font-size: .85rem; }
+.worker-results { flex: 1; min-height: 4rem; overflow: auto; }
+.worker-results:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.worker-results:empty { display: none; }
+.worker-results::after { content: ""; display: block; height: var(--worker-tail, 0px); }
+.worker-table thead { position: sticky; top: 0; z-index: 1; background: var(--paper); }
+.worker-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: .925rem; }
+.worker-table th, .worker-table td { padding: 7px 5px; text-align: start; vertical-align: top; overflow-wrap: anywhere; }
+.worker-table th { color: var(--secondary); font-size: .8rem; font-weight: 600; }
+.worker-table th:first-child { width: 5.25rem; }
+.worker-table th:nth-child(2) { width: 32%; }
+.worker-table td { border-top: 1px solid var(--line); }
+.worker-table td:first-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.worker-duty { display: inline-block; color: var(--tone-ink, var(--secondary)); background: var(--tone-bg, var(--wash)); padding: 0 6px; border-radius: 5px; font-weight: 650; }
+.worker-relation { display: inline-block; color: var(--primary); margin-inline-start: 6px; font-size: .8rem; word-break: keep-all; }
 .info-footer { display: flex; align-items: center; justify-content: center; gap: 8px; text-align: center; color: var(--secondary); background: var(--wash); border-top: 1px solid var(--line); padding: 12px 18px max(12px,env(safe-area-inset-bottom)); font-size: 12px; }
 .info-footer .ui-icon { width: 16px; height: 16px; }
 .info-footer span { max-width: 575px; }
@@ -224,6 +254,8 @@ button, input, select, textarea { touch-action: manipulation; }
   .month-strip { margin-bottom: 10px; gap: 6px; }
   .month-chip { min-width: 88px; min-height: 48px; padding: 4px 8px; border-radius: 9px; }
   .month-grid { gap: 2px; }
+  .worker-table th:first-child { width: 4.6rem; }
+  .worker-relation { display: block; margin: 2px 0 0; }
   .month-sheet .day-cell { min-height: 58px; padding: 5px 1px; }
   .month-sheet .day-number { font-size: 15px; }
   .month-sheet .day-cell small { font-size: 11px; }

@@ -9,7 +9,7 @@ export function defaultProfile() {
   return { myName: '', aliases: {}, dayStart: 510, nightStart: 1050, titleTemplate: '[아성전자] {근무}근무', worksite: null };
 }
 
-function localDate(year, month, day) {
+export function localDate(year, month, day) {
   // setFullYear also preserves input years from 1 through 99.
   const date = new Date(2000, 0, 1);
   date.setFullYear(year, month - 1, day);
@@ -80,7 +80,7 @@ function myMark(state, date) {
   return markOn(myRow(state, date), date);
 }
 
-function isMyShift(state, slot) {
+export function isMyShift(state, slot) {
   return myMark(state, slot.date) === shiftMarks[slot.shift];
 }
 

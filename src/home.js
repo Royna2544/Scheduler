@@ -3,12 +3,14 @@ import {
   nextLeaveTarget, nextShiftDetail, personalLabel, personalStatus
 } from "./domain.js";
 import { createForecastClient, inForecastWindow, weatherAt, commuteTimeText } from './weather.js';
+import { workerMatches, workerRows } from './worker-search.js';
 
 const weekdays = ["일", "월", "화", "수", "목", "금", "토"];
 const shifts = { day: { label: "주간", mark: "○" }, night: { label: "야간", mark: "★" } };
 const glyphs = {
   schedule: ["M5 6.5h14v13H5z", "M8.5 4v4M15.5 4v4M5 10.5h14M8.5 14h2M13.5 14h2M8.5 17h2"],
   people: ["M3 19v-2c0-2.3 2.1-4 5-4s5 1.7 5 4v2M15 13.2c3.1.2 5 1.5 5 4v1.8", "M11.5 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0ZM15 4.4a3.3 3.3 0 0 1 0 6.3"],
+  search: ["M16.5 10a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0ZM15 15l5.5 5.5"],
   settings: ["m10.3 3-.5 2-1.7 1-2-.6-1.7 2.9 1.5 1.4-.1 2.1-1.5 1.4 1.7 2.9 2-.6 1.8 1 .5 2h3.4l.5-2 1.8-1 2 .6 1.7-2.9-1.5-1.4v-2.1l1.5-1.4-1.7-2.9-2 .6-1.8-1-.5-2z", "M15 11.2a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"],
   import: ["M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4M12 15V4m-4 4 4-4 4 4"],
   export: ["M5 13v6h14v-6M12 3v11m-4-4 4 4 4-4"],
@@ -122,6 +124,10 @@ export function mountHome(root, { getState, onImport, onSettings, onExport, onEd
   let tab = "work";
   let pinned = null;
   let month = monthStart(new Date());
+  let workerMonth;
+  let workerQuery = "";
+  let selectedWorker = "";
+  let workerResize;
   let signature = "";
   let oldRosters = null;
   const forecast = createForecastClient();
@@ -137,7 +143,8 @@ export function mountHome(root, { getState, onImport, onSettings, onExport, onEd
   tabs.setAttribute("aria-label", "주 메뉴");
   const workTab = button("nav-item", "근무", () => openTab("work"), "people");
   const calendarTab = button("nav-item", "달력", () => openTab("calendar"), "schedule");
-  tabs.append(workTab, calendarTab);
+  const workersTab = button("nav-item", "근무자", () => openTab("workers"), "search");
+  tabs.append(workTab, calendarTab, workersTab);
   const actions = node("div", "mast-actions");
   actions.append(button("icon-button", "설정", onSettings, "settings", true),
     button("button primary mast-import", "근무표 가져오기", onImport, "import"));
@@ -157,7 +164,10 @@ export function mountHome(root, { getState, onImport, onSettings, onExport, onEd
 
   function openTab(next, today = false) {
     if (today) pinned = null;
-    if (next === "calendar" && tab !== next) month = monthStart(selection().date);
+    if (next === "workers" && (tab === "calendar" || !workerMonth)) {
+      workerMonth = monthStart(tab === "calendar" ? month : (pinned?.date ?? new Date()));
+    }
+    if (next === "calendar" && tab !== next) month = monthStart(tab === "workers" ? workerMonth : selection().date);
     const changed = tab !== next;
     tab = next;
     refresh();
@@ -193,7 +203,7 @@ export function mountHome(root, { getState, onImport, onSettings, onExport, onEd
     const now = new Date();
     const live = activeSlot(now, state.profile);
     const rosters = JSON.stringify(state.rosters);
-    if (!keepDate && oldRosters !== null && oldRosters !== rosters) {
+    if (tab !== "workers" && !keepDate && oldRosters !== null && oldRosters !== rosters) {
       const before = JSON.parse(oldRosters);
       const changed = Object.entries(state.rosters).filter(([key, roster]) =>
         JSON.stringify(before[key]) !== JSON.stringify(roster));
@@ -206,6 +216,26 @@ export function mountHome(root, { getState, onImport, onSettings, onExport, onEd
       }
     }
     oldRosters = rosters;
+    workersTab.setAttribute("aria-current", tab === "workers" ? "page" : "false");
+    workTab.setAttribute("aria-current", tab === "work" ? "page" : "false");
+    calendarTab.setAttribute("aria-current", tab === "calendar" ? "page" : "false");
+    if (tab === "workers") {
+      const key = JSON.stringify([tab, monthKey(workerMonth), dayKey(now), rosters, state.profile]);
+      if (key !== signature) {
+        const focus = document.activeElement?.dataset?.focusId;
+        const previous = main.querySelector(".worker-results");
+        const sameMonth = previous?.dataset.month === monthKey(workerMonth);
+        const scroll = sameMonth && previous.firstElementChild ? previous.scrollTop : undefined;
+        signature = key;
+        showWorkersPage(state, scroll);
+        restoreFocus(focus);
+      }
+      return;
+    }
+    if (workerResize) {
+      workerResize.disconnect();
+      workerResize = null;
+    }
     const slot = pinned ?? live;
     const label = personalLabel(state, now);
     const status = personalStatus(state, now);
@@ -235,8 +265,6 @@ export function mountHome(root, { getState, onImport, onSettings, onExport, onEd
     const previousStrip = main.querySelector(".month-strip");
     const previousScroll = previousStrip?.scrollLeft;
     const previousMonth = previousStrip?.dataset.month;
-    workTab.setAttribute("aria-current", tab === "work" ? "page" : "false");
-    calendarTab.setAttribute("aria-current", tab === "calendar" ? "page" : "false");
     main.replaceChildren(tab === "work" ? workPage(state, slot, now, label, status, next, weatherRows, savedWeather) : calendarPage(state, slot, now));
     restoreFocus(focus);
     const strip = main.querySelector(".month-strip");
@@ -412,6 +440,131 @@ export function mountHome(root, { getState, onImport, onSettings, onExport, onEd
     heading.append(text, button("icon-button", "전체 달력 보기", () => openTab("calendar"), "right", true));
     side.append(heading, monthGrid(state, monthStart(slot.date), slot.date, now));
     return side;
+  }
+
+  function showWorkersPage(state, savedScroll) {
+    workerResize?.disconnect();
+    const page = node("section", "workers-page");
+    const heading = node("div", "page-heading");
+    const pickMonth = node("select", "worker-month");
+    pickMonth.setAttribute("aria-label", "조회 월");
+    pickMonth.dataset.focusId = "worker-month";
+    const key = monthKey(workerMonth);
+    const dates = new Set([key, ...Object.keys(state.rosters)]);
+    for (const value of [...dates].sort().reverse()) {
+      const [year, month] = value.split("-").map(Number);
+      const option = node("option", "", `${year}년 ${month}월`);
+      option.value = value;
+      pickMonth.append(option);
+    }
+    pickMonth.value = key;
+    pickMonth.addEventListener("change", () => {
+      const [year, number] = pickMonth.value.split("-").map(Number);
+      workerMonth.setFullYear(year, number - 1, 1);
+      refresh();
+    });
+    heading.append(node("h1", "", "근무자"), pickMonth);
+
+    const sheet = node("div", "worker-sheet");
+    const search = node("input");
+    search.type = "search";
+    search.setAttribute("aria-label", "근무자 검색");
+    search.dataset.focusId = "worker-search";
+    search.placeholder = "이름 또는 표시 이름";
+    search.autocomplete = "off";
+    search.value = workerQuery;
+    const searchField = node("div", "worker-search");
+    searchField.append(icon("search"), search);
+    const suggestions = node("div", "worker-choices");
+    suggestions.setAttribute("role", "group");
+    suggestions.setAttribute("aria-label", "근무자 선택");
+    const result = node("div", "worker-results");
+    result.setAttribute("role", "region");
+    result.setAttribute("aria-label", "근무자 일정 목록");
+    result.tabIndex = 0;
+    result.dataset.month = key;
+    result.dataset.focusId = "worker-results";
+    const message = node("p", "worker-message");
+    message.setAttribute("role", "status");
+    sheet.append(searchField, suggestions, message, result);
+    page.append(heading, sheet);
+
+    function update(scroll) {
+      const matches = workerMatches(state, workerMonth, workerQuery);
+      suggestions.replaceChildren();
+      for (const person of matches) {
+        const choice = button("worker-choice", displayName(person, state.profile), () => {
+          selectedWorker = person.name;
+          search.value = workerQuery = person.name;
+          update();
+          restoreFocus("worker-choice-" + person.name);
+        });
+        choice.dataset.focusId = "worker-choice-" + person.name;
+        choice.setAttribute("aria-pressed", String(person.name === selectedWorker));
+        suggestions.append(choice);
+      }
+      suggestions.hidden = !matches.length;
+      const people = selectedWorker ? matches.filter(person => person.name === selectedWorker) : matches;
+      result.replaceChildren();
+      if (!state.rosters[key]) message.textContent = "이 달의 근무표가 없어요.";
+      else if (!state.rosters[key].people.some(person => person.name !== state.profile.myName)) {
+        message.textContent = "이 달에는 다른 근무자가 없어요.";
+      } else if (!people.length) message.textContent = "이 달에 일치하는 근무자가 없어요.";
+      else if (!workerQuery.trim()) message.textContent = "근무자를 선택하면 날짜별 일정을 볼 수 있어요.";
+      else {
+        const rows = workerRows(state, workerMonth, people);
+        message.textContent = `${people.length}명의 일정`;
+        result.append(workerTable(rows));
+        const offset = measureAnchor();
+        result.scrollTop = scroll ?? offset;
+      }
+    }
+    // Keep the last matching day alignable even when only one row remains below the header.
+    function measureAnchor() {
+      const table = result.firstElementChild;
+      const today = table?.querySelector(`tbody tr[data-day="${dayKey(new Date())}"]`);
+      if (!today) {
+        result.style.removeProperty("--worker-tail");
+        return 0;
+      }
+      const bounds = table.getBoundingClientRect();
+      const offset = today.getBoundingClientRect().top - bounds.top - table.tHead.getBoundingClientRect().height;
+      const tail = Math.max(0, result.clientHeight - (bounds.height - offset));
+      result.style.setProperty("--worker-tail", Math.ceil(tail) + "px");
+      return offset;
+    }
+    search.addEventListener("input", () => {
+      workerQuery = search.value;
+      selectedWorker = "";
+      update();
+    });
+    main.replaceChildren(page);
+    update(savedScroll);
+    workerResize = new ResizeObserver(measureAnchor);
+    workerResize.observe(result);
+  }
+
+  function workerTable(rows) {
+    const table = node("table", "worker-table");
+    table.setAttribute("aria-label", "근무자 일정");
+    const header = table.createTHead().insertRow();
+    for (const title of ["날짜", "근무자", "근무"]) {
+      const column = node("th", "", title);
+      column.scope = "col";
+      header.append(column);
+    }
+    const body = table.createTBody();
+    for (const { date, name, mark, label, relations } of rows) {
+      const row = body.insertRow();
+      row.dataset.day = dayKey(date);
+      row.insertCell().textContent = `${date.getDate()}일 (${weekdays[date.getDay()]})`;
+      row.insertCell().textContent = name;
+      const duty = row.insertCell();
+      const tone = mark === "○" ? " tone-day" : mark === "★" ? " tone-night" : "";
+      duty.append(node("span", "worker-duty" + tone, label));
+      for (const relation of relations) duty.append(node("span", "worker-relation", relation));
+    }
+    return table;
   }
 
   function calendarPage(state, slot, now) {

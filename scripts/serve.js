@@ -31,17 +31,23 @@ async function serve(req, res) {
   }
 }
 
-// Playwright runs global setup and teardown in one process. Keep ownership of the server there.
-export default async function startServer() {
-  await import('./build.js');
+export async function serveBuild() {
   const server = createServer(serve);
   await new Promise((ready, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', ready);
   });
-  process.env.SCHEDULER_E2E_URL = 'http://127.0.0.1:' + server.address().port + mount;
-  return () => new Promise(resolve => {
+  const close = () => new Promise(resolve => {
     server.close(resolve);
     server.closeAllConnections();
   });
+  return { url: 'http://127.0.0.1:' + server.address().port + mount, close };
+}
+
+// Playwright runs global setup and teardown in one process. Keep ownership of the server there.
+export default async function startServer() {
+  await import('./build.js');
+  const server = await serveBuild();
+  process.env.SCHEDULER_E2E_URL = server.url;
+  return server.close;
 }
