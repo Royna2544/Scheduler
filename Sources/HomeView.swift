@@ -1,7 +1,7 @@
 import SwiftUI
 
 private enum HomeTab: Hashable {
-    case work, calendar
+    case work, calendar, workers
 }
 
 struct HomeView: View {
@@ -12,6 +12,9 @@ struct HomeView: View {
     @State private var tab = HomeTab.work
     @State private var browsed: Slot?
     @State private var shownMonth = Date.now
+    @State private var workerMonth: Date?
+    @State private var workerQuery = ""
+    @State private var selectedWorker: String?
 
     var body: some View {
         NavigationStack {
@@ -29,6 +32,13 @@ struct HomeView: View {
                     .safeAreaInset(edge: .bottom, spacing: 0) { HomeInfoFooter() }
                     .tabItem { Label("달력", systemImage: "calendar") }
                     .tag(HomeTab.calendar)
+
+                WorkerScheduleView(store: store,
+                                   month: Binding(get: { workerDate }, set: { workerMonth = $0 }),
+                                   query: $workerQuery, selectedName: $selectedWorker, onImport: onImport)
+                    .safeAreaInset(edge: .bottom, spacing: 0) { HomeInfoFooter() }
+                    .tabItem { Label("근무자", systemImage: "person.text.rectangle") }
+                    .tag(HomeTab.workers)
             }
             .navigationTitle("근무표")
             .navigationBarTitleDisplayMode(.inline)
@@ -40,10 +50,14 @@ struct HomeView: View {
                     Button(action: onSettings) { Label("설정", systemImage: "gearshape") }
                 }
             }
-            .onChange(of: tab) { _, newTab in
-                if newTab == .calendar { shownMonth = currentSelection.date }
+            .onChange(of: tab) { oldTab, newTab in
+                if newTab == .workers && oldTab == .calendar { workerMonth = shownMonth }
+                if newTab == .calendar {
+                    shownMonth = oldTab == .workers ? workerDate : currentSelection.date
+                }
             }
             .onChange(of: store.rosters) { before, after in
+                if tab == .workers { return }
                 let changed = after.values.filter { before[$0.key] != $0 }
                 guard changed.count == 1, let roster = changed.first else { return }
                 if tab == .calendar && before[roster.key] != nil && ScheduleDomain.monthKey(shownMonth) == roster.key { return }
@@ -62,7 +76,10 @@ struct HomeView: View {
         browsed ?? ScheduleDomain.activeSlot(at: .now, profile: store.profile)
     }
 
+    private var workerDate: Date { workerMonth ?? browsed?.date ?? .now }
+
     private func openDate(_ date: Date) {
+        workerMonth = date
         select(Slot(date: date, shift: currentSelection.shift))
         tab = .work
     }

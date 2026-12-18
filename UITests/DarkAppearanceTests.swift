@@ -29,6 +29,12 @@ final class DarkAppearanceTests: XCTestCase {
         XCTAssertTrue(app.buttons["오늘"].waitForExistence(timeout: 8))
         try await assertDarkScreen("Home-dark")
 
+        app.tabBars.buttons["근무자"].tap()
+        let suggestion = app.buttons["worker-suggestion-직원A"]
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 8))
+        suggestion.tap()
+        try await assertDarkScreen("Workers-dark")
+
         app.tabBars.buttons["달력"].tap()
         XCTAssertTrue(app.buttons["다음 달"].waitForExistence(timeout: 8))
         try await assertDarkScreen("Calendar-dark")

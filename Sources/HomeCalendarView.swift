@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct HomeCalendarView: View {
+    static let selectedDayFill = Color.accentColor.opacity(0.13)
+
     @ObservedObject var store: ScheduleStore
     @Binding var shownMonth: Date
     let selectedDate: Date
@@ -140,7 +142,7 @@ struct HomeCalendarView: View {
             }
             .frame(maxWidth: .infinity, minHeight: 48, alignment: .top)
             .padding(.vertical, 5)
-            .background(selected ? Color.accentColor.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 9))
+            .background(selected ? Self.selectedDayFill : .clear, in: RoundedRectangle(cornerRadius: 9))
             .overlay {
                 if today { RoundedRectangle(cornerRadius: 9).strokeBorder(Color.accentColor) }
             }
